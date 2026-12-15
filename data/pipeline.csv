@@ -1,0 +1,41 @@
+drug_name,target_gene,indications,delivery_system,company,highest_phase,status,approved_year,nct_ids,source_url
+Patisiran,TTR,hATTR amyloidosis with polyneuropathy,Lipid nanoparticle (LNP),Alnylam Pharmaceuticals,Approved,Approved,2018,NCT01960348 | NCT03997383,https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=e87ec36f-b4b4-49d4-aea4-d4ffb09b0970
+Givosiran,ALAS1,Acute hepatic porphyria,GalNAc conjugate,Alnylam Pharmaceuticals,Approved,Approved,2019,NCT03338816,https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=167e663c-11e1-497b-a3fc-951d65d58eaa
+Lumasiran,HAO1,Primary hyperoxaluria type 1,GalNAc conjugate,Alnylam Pharmaceuticals,Approved,Approved,2020,NCT03681184 | NCT04152200,https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=16985a31-f5e4-4557-9266-fc78d4bc5055
+Inclisiran,PCSK9,Hypercholesterolemia; atherosclerotic cardiovascular disease,GalNAc conjugate,Novartis (originated by Alnylam),Approved,Approved,2021,NCT03399370 | NCT03397121,https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=6fc0afca-4513-4c35-b594-6544aee29a44
+Vutrisiran,TTR,ATTR amyloidosis with polyneuropathy or cardiomyopathy,GalNAc conjugate,Alnylam Pharmaceuticals,Approved,Approved,2022,NCT03759379 | NCT04153149,https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=8db0facb-81b6-4006-9239-27dc6409c5d3
+Nedosiran,LDHA,Primary hyperoxaluria type 1,GalNAc conjugate,Novo Nordisk (Dicerna),Approved,Approved,2023,NCT03847909 | NCT04042402,https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=ace9d4bc-4d20-4beb-9e9d-888690424833
+Fitusiran,SERPINC1,Hemophilia A or B,GalNAc conjugate,Sanofi,Approved,Approved,2025,NCT03417245 | NCT03754790,https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=6dd2f8ac-6f90-4cbf-b197-97d74964135c
+Plozasiran,APOC3,Familial chylomicronemia syndrome,GalNAc conjugate,Arrowhead Pharmaceuticals,Approved,Approved,2025,NCT05089084 | NCT05902598,https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=7fd37993-f85a-4af1-8bbe-133299f226ed
+Zilebesiran,AGT,Hypertension,GalNAc conjugate,Alnylam Pharmaceuticals / Roche,Phase 3,Active,,NCT07181109 | NCT06272487,https://clinicaltrials.gov/study/NCT07181109
+Olpasiran,LPA,Elevated lipoprotein(a) with ASCVD,GalNAc conjugate,Amgen,Phase 3,Active,,NCT05581303,https://clinicaltrials.gov/study/NCT05581303
+Lepodisiran,LPA,Elevated lipoprotein(a); ASCVD,GalNAc conjugate,Eli Lilly,Phase 3,Active,,NCT06292013 | NCT07613294,https://clinicaltrials.gov/study/NCT06292013
+Zerlasiran (SLN360),LPA,Elevated lipoprotein(a),GalNAc conjugate,Silence Therapeutics,Phase 2,Completed,,NCT05537571,https://clinicaltrials.gov/study/NCT05537571
+Solbinsiran (LY3561774),ANGPTL3,Mixed dyslipidemia; severe hypertriglyceridemia,GalNAc conjugate,Eli Lilly,Phase 2,Active,,NCT07269210 | NCT05256654,https://clinicaltrials.gov/study/NCT07269210
+Zodasiran (ARO-ANG3),ANGPTL3,Homozygous familial hypercholesterolemia,GalNAc conjugate,Arrowhead Pharmaceuticals,Phase 3,Active,,NCT07037771 | NCT07473843,https://clinicaltrials.gov/study/NCT07037771
+Fazirsiran (TAK-999),SERPINA1,Alpha-1 antitrypsin deficiency-associated liver disease,GalNAc conjugate,Takeda (originated by Arrowhead),Phase 3,Active,,NCT05677971 | NCT06165341,https://clinicaltrials.gov/study/NCT05677971
+Belcesiran (DCR-A1AT),SERPINA1,Alpha-1 antitrypsin deficiency-associated liver disease,GalNAc conjugate,Novo Nordisk (Dicerna),Phase 2,Terminated,,NCT04764448,https://clinicaltrials.gov/study/NCT04764448
+Cemdisiran,C5,Paroxysmal nocturnal hemoglobinuria (with pozelimab),GalNAc conjugate,Regeneron / Alnylam,Phase 3,Active,,NCT06541704 | NCT05133531,https://clinicaltrials.gov/study/NCT06541704
+ALN-CFB,CFB,Paroxysmal nocturnal hemoglobinuria,GalNAc conjugate,Alnylam / Regeneron,Phase 2,Active,,NCT07187401,https://clinicaltrials.gov/study/NCT07187401
+ALN-HSD,HSD17B13,Metabolic dysfunction-associated steatohepatitis (MASH),GalNAc conjugate,Alnylam / Regeneron,Phase 2,Active,,NCT05519475,https://clinicaltrials.gov/study/NCT05519475
+ALN-KHK,KHK,Type 2 diabetes mellitus,GalNAc conjugate,Alnylam Pharmaceuticals,Phase 2,Terminated,,NCT05761301,https://clinicaltrials.gov/study/NCT05761301
+Nucresiran (ALN-TTRSC04),TTR,ATTR amyloidosis with cardiomyopathy or polyneuropathy,GalNAc conjugate,Alnylam Pharmaceuticals,Phase 3,Active,,NCT07052903 | NCT07223203,https://clinicaltrials.gov/study/NCT07052903
+Mivelsiran (ALN-APP),APP,Alzheimer's disease; cerebral amyloid angiopathy,Intrathecal injection (CNS),Alnylam Pharmaceuticals,Phase 2,Active,,NCT06393712 | NCT07636811,https://clinicaltrials.gov/study/NCT06393712
+ALN-HTT02,HTT,Huntington's disease,Intrathecal injection (CNS),Alnylam Pharmaceuticals,Phase 1,Active,,NCT06585449,https://clinicaltrials.gov/study/NCT06585449
+Elebsiran (VIR-2218),HBV,Chronic hepatitis B; chronic hepatitis delta,GalNAc conjugate,Vir Biotechnology,Phase 3,Active,,NCT06903338 | NCT04856085,https://clinicaltrials.gov/study/NCT06903338
+Xalnesiran (RG6346),HBV,Chronic hepatitis B,GalNAc conjugate,Roche,Phase 2,Completed,,NCT04225715,https://clinicaltrials.gov/study/NCT04225715
+DCR-HBVS,HBV,Chronic hepatitis B,GalNAc conjugate,Novo Nordisk (Dicerna),Phase 1,Completed,,NCT03772249,https://clinicaltrials.gov/study/NCT03772249
+ARC-520,HBV,Chronic hepatitis B,Dynamic PolyConjugate (GalNAc-targeted),Arrowhead Pharmaceuticals,Phase 2,Terminated,,NCT02604199 | NCT02452528,https://clinicaltrials.gov/study/NCT02604199
+STP705,"TGFB1, PTGS2",Squamous cell carcinoma in situ; basal cell carcinoma; submental fat,Polypeptide nanoparticle (PNP),Sirnaomics,Phase 2,Active,,NCT05421013 | NCT04669808 | NCT07677683,https://clinicaltrials.gov/study/NCT05421013
+STP707,"TGFB1, PTGS2",Advanced solid tumors,Polypeptide nanoparticle (PNP),Sirnaomics,Phase 1,Completed,,NCT05037149 | NCT05309915,https://clinicaltrials.gov/study/NCT05037149
+Tivanisiran (SYL1001),TRPV1,Dry eye disease,Naked siRNA eye drops,Sylentis,Phase 3,Completed,,NCT04819269 | NCT05310422,https://clinicaltrials.gov/study/NCT04819269
+Bamosiran (SYL040012),ADRB2,Open-angle glaucoma; ocular hypertension,Naked siRNA eye drops,Sylentis,Phase 2,Completed,,NCT02250612,https://clinicaltrials.gov/study/NCT02250612
+Bevasiranib (Cand5),VEGFA,Wet age-related macular degeneration; diabetic macular edema,Naked siRNA (intravitreal),OPKO Health,Phase 3,Terminated,,NCT00499590 | NCT00306904,https://clinicaltrials.gov/study/NCT00499590
+Atu027,PKN3,Advanced solid tumors; pancreatic cancer,Lipid nanoparticle (AtuPLEX),Silence Therapeutics,Phase 1/2,Completed,,NCT01808638 | NCT00938574,https://clinicaltrials.gov/study/NCT01808638
+CALAA-01,RRM2,Solid tumors,Cyclodextrin nanoparticle (transferrin-targeted),Calando Pharmaceuticals,Phase 1,Terminated,,NCT00689065,https://clinicaltrials.gov/study/NCT00689065
+BMS-986263 (ND-L02-s0201),SERPINH1,Liver fibrosis; NASH cirrhosis,Vitamin A-coupled lipid nanoparticle,Bristol Myers Squibb (Nitto Denko),Phase 2,Terminated,,NCT04267393 | NCT03420768,https://clinicaltrials.gov/study/NCT04267393
+SLN124,TMPRSS6,Polycythemia vera; thalassemia; myelodysplastic syndrome,GalNAc conjugate,Silence Therapeutics,Phase 1/2,Active,,NCT05499013 | NCT04718844,https://clinicaltrials.gov/study/NCT05499013
+SRSD107,F11,Venous thromboembolism; thrombosis,GalNAc conjugate,Sirius Therapeutics,Phase 2,Active,,NCT07140523 | NCT07318155 | NCT07655427,https://clinicaltrials.gov/study/NCT07140523
+RBD4059,F11,Stable coronary artery disease; thrombosis,GalNAc conjugate,Suzhou Ribo Life Science (Ribocure),Phase 2,Completed,,NCT06717074 | NCT05653037,https://clinicaltrials.gov/study/NCT06717074
+ADX-038,CFB,IgA nephropathy; C3 glomerulopathy; geographic atrophy,GalNAc conjugate,ADARx Pharmaceuticals,Phase 2,Active,,NCT07522099 | NCT06990269 | NCT06989359,https://clinicaltrials.gov/study/NCT07522099
+Onvuzosiran (ADX-324),KLKB1,Hereditary angioedema,GalNAc conjugate,ADARx Pharmaceuticals,Phase 3,Active,,NCT06960213 | NCT07428499,https://clinicaltrials.gov/study/NCT06960213
