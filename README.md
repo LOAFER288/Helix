@@ -6,25 +6,29 @@
 
 ## 当前状态
 
-**第 1 周数据层已完成：已抓取真实数据并装入 SQLite；向量检索、问答与网页界面尚未开发。**
+**第 2 周检索层（第一阶段）已完成：495 篇文档已切块（553 块）写入 SQLite FTS5 全文索引，中文问句可做关键词召回（BM25）；向量检索、LLM 问答与网页界面尚未开发。**
 
 已完成：
 
 - 选定题目并完成技术方案：`docs/技术方案.docx`
 - 抓取并清洗三类公开数据，实际结果见下表；清洗过程与问题记录见 `docs/数据清洗报告.md`
-- 建立 SQLite 数据库层（8 张表，含 FTS5 全文索引表）与幂等装载脚本，18 项单元测试通过
+- 建立 SQLite 数据库层（8 张表，含 FTS5 全文索引表）与幂等装载脚本
+- 文档分块与全文索引：`rag/chunking.py`、`ingest.py`，按 `content_hash` 支持增量新增/更新/删除/全量重建
+- 关键词检索：`rag/retrieve.py`，BM25 召回 + 中文领域词表扩展 + RRF 融合接口（向量召回待接入）
 - 制定开发规范与开发日志制度：`docs/开发规范.md`、`docs/开发日志.md`
+- 单元测试 37 项全部通过（数据库与装载 18 项 + 分块/入库/检索 19 项）
 
 | 数据 | 实际数量 | 存放位置 | 入库表 |
 |---|---|---|---|
 | siRNA 相关临床试验（ClinicalTrials.gov） | 220 条（原值 403 条，按 NCT 号去重） | `data/trials.json` | `trials` |
 | 文献摘要（NCBI PubMed，2019–2026） | 487 篇 | `data/literature/*.md` | `documents` |
 | FDA 说明书（openFDA，8 个 siRNA 药物） | 8 份 | `data/regulatory/*.md` | `documents` |
-| 管线表（人工核对） | 0 行（待第 2 周整理） | `data/pipeline.csv`（未创建） | `pipeline` |
+| 切块索引片段（`ingest.py` 生成） | 553 块（文献 494 + 说明书 59；估算 token 中位 266、最大 500） | SQLite `system_logs.db`（可由脚本重建） | `chunks_fts` |
+| 管线表（人工核对） | 0 行（待整理） | `data/pipeline.csv`（未创建） | `pipeline` |
 
-当前已入库：`trials` 220 行、`documents` 495 行（487 + 8）；`chunks_fts` 与 `pipeline` 为空，属于下一阶段任务。
+当前已入库：`trials` 220 行、`documents` 495 行（487 + 8）、`chunks_fts` 553 行；`pipeline` 仍为空。
 
-## 快速开始（当前可运行的数据层）
+## 快速开始（当前可运行的数据层与检索层）
 
 环境：Python 3.10+（实测 3.13）；当前阶段只依赖 PyYAML。
 
@@ -41,11 +45,20 @@ python crawler/fetch_labels.py
 python init_db.py
 python scripts/load_data.py
 
-# 3. 跑单元测试
+# 3. 切块并写入 FTS5 全文索引（幂等，可反复运行；--rebuild 可全量重建）
+python ingest.py
+
+# 4. 跑单元测试（37 项）
 python -m unittest discover -s tests -v
 ```
 
-实测 `scripts/load_data.py` 输出：trials 220 条、文献 documents 487 条、监管 documents 8 条、documents 总行数 495。
+实测 `scripts/load_data.py` 输出：trials 220 条、文献 documents 487 条、监管 documents 8 条、documents 总行数 495；`ingest.py` 首次运行新增 495 篇 / 553 块（0.72 秒），再次运行 495 篇全部“未变”。
+
+当前召回只覆盖关键词（BM25）路径，可用下面命令试一条中文问句：
+
+```bash
+python -c "from rag.retrieve import search_fts; h=search_fts(None, '脱靶效应 种子区', top_k=3); print([(x['doc_id'], x['title'][:45]) for x in h])"
+```
 
 > 文献通道说明：Europe PMC 在当前网络下单次请求需 8–30 秒且多次超时，实际改用 NCBI E-utilities（PubMed 官方接口），产出的 Markdown 与元数据格式不变。
 
@@ -55,9 +68,9 @@ python -m unittest discover -s tests -v
 |---|---|---|
 | 对话、改写、路由、NL→SQL | DeepSeek `deepseek-chat` | 通过 OpenAI 兼容接口调用，`base_url` 为 `https://api.deepseek.com` |
 | 文本向量化 | DashScope `text-embedding-v3` | DeepSeek 不提供 Embedding 接口，向量化使用 DashScope |
-| 向量库 | ChromaDB | 保存文献片段向量与元数据（下一阶段接入） |
-| 关系库 / 全文检索 | SQLite + FTS5 | 保存试验、管线、文档元数据、日志；FTS5 供 BM25 关键词召回 |
-| Web 界面 | Streamlit | 四个页面：智能问答、管线速查、试验复盘、系统日志（下一阶段） |
+| 向量库 | ChromaDB | 保存文献片段向量与元数据；`hybrid_search` 已预留 `vector_hits` 融合接口，待接入与实测 |
+| 关系库 / 全文检索 | SQLite + FTS5 | 保存试验、管线、文档元数据、日志；FTS5 已用于 BM25 关键词召回（553 块） |
+| Web 界面 | Streamlit | 四个页面：智能问答、管线速查、试验复盘、系统日志（尚未开发） |
 | 部署 | 阿里云 ECS | 2 核 2 GB，Ubuntu，systemd 或 nohup 守护进程 |
 
 ## 目录结构
@@ -76,15 +89,21 @@ my_agent/
 │   └── cleaning_*.json       # 三类数据的抓取与清洗统计
 ├── database.py               # SQLite 连接、建表、日志写入函数
 ├── init_db.py                # 初始化 8 张表
+├── ingest.py                 # 文档切块并增量写入 FTS5 全文索引
+├── rag/
+│   ├── chunking.py           # 按章节/段落分块（估算 token、重叠、标题前缀）
+│   └── retrieve.py           # FTS5 BM25 召回、中文词表扩展、RRF 融合与混合检索
 ├── scripts/load_data.py      # 幂等装载 trials.json 与 Markdown 文档
-├── tests/test_database.py    # 18 项 unittest
+├── tests/
+│   ├── test_database.py      # 18 项 unittest（建表、只读连接、日志、装载）
+│   └── test_rag.py           # 19 项 unittest（分块、查询扩展、增量入库、检索与 RRF）
 ├── docs/                     # 技术方案、数据清洗报告、开发规范、开发日志
 ├── .env.example              # 环境变量模板（不含真实密钥）
 ├── .gitignore
 └── requirements.txt
 ```
 
-规划中（尚未创建）：`rag/`、`evaluation/`、`ingest.py`、`app.py`。
+规划中（尚未创建）：`rag/` 中的检索问答与 SQL Agent 模块、`evaluation/`、`app.py`、`data/pipeline.csv`。
 
 ## 文档
 
