@@ -1,0 +1,11 @@
+# 当前阶段（第 1 周数据层）实际用到的依赖
+PyYAML>=6.0
+
+# 后续阶段接入向量库、问答与页面时再追加（尚未安装、尚未使用）：
+# chromadb
+# openai
+# python-dotenv
+# sqlglot
+# streamlit
+# plotly
+# tiktoken

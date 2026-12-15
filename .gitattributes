@@ -1,0 +1,5 @@
+# 统一使用 LF 行尾，避免 Windows 提交时出现 CRLF 噪音
+* text=auto eol=lf
+*.docx binary
+*.png binary
+*.jpg binary
