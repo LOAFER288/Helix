@@ -46,17 +46,28 @@
       其余文档继续装载；YAML 解析错误不向外抛。
     - 目录不存在时打印提示并按 0 篇处理。
 
-幂等性：trials 以 nct_id、documents 以 doc_id 为主键使用 INSERT OR REPLACE，
-重复运行只覆盖同一主键的行，不产生重复行（documents 的 ingested_at 会刷新，
-content_hash 不变）。
+三、pipeline.csv → pipeline 表（INSERT OR REPLACE，主键 drug_name）
+    表头为：drug_name、target_gene、indications、delivery_system、company、
+    highest_phase、status、approved_year、nct_ids、source_url。
+    - drug_name 缺失或空白的行跳过并计入 skipped；
+    - approved_year 为空或无法转成整数时存 NULL，其余字段统一转文本（缺失存空串）；
+    - 其余未列出的列忽略；pipeline.csv 不存在时打印提示并按 0 条处理；
+      CSV 无法读取（如缺少表头）时抛 ValueError（带文件路径）。
+    - 人工核对口径与字段说明见 docs/管线表说明.md。
+
+幂等性：trials 以 nct_id、documents 以 doc_id、pipeline 以 drug_name 为主键使用
+INSERT OR REPLACE，重复运行只覆盖同一主键的行，不产生重复行（documents 的
+ingested_at 会刷新，content_hash 不变）。
 
 可导入的核心函数：`load_trials(conn, trials)`、`load_documents(conn, paths)`、
-`load_all(data_dir, db_path=None)`；`main(argv)` 只负责命令行参数解析、调用与打印。
+`load_pipeline(conn, rows)`、`load_all(data_dir, db_path=None)`；`main(argv)` 只
+负责命令行参数解析、调用与打印。
 """
 
 from __future__ import annotations
 
 import argparse
+import csv
 import hashlib
 import json
 import sqlite3
@@ -377,12 +388,93 @@ def iter_markdown_files(directory: Path) -> list:
 
 
 # ---------------------------------------------------------------------------
+# pipeline.csv → pipeline 表
+# ---------------------------------------------------------------------------
+
+_PIPELINE_COLUMNS = (
+    "drug_name",
+    "target_gene",
+    "indications",
+    "delivery_system",
+    "company",
+    "highest_phase",
+    "status",
+    "approved_year",
+    "nct_ids",
+    "source_url",
+)
+
+_PIPELINE_INSERT_SQL = (
+    f"INSERT OR REPLACE INTO pipeline({', '.join(_PIPELINE_COLUMNS)}) "
+    f"VALUES ({', '.join(['?'] * len(_PIPELINE_COLUMNS))})"
+)
+
+
+def read_pipeline_csv(path: Path) -> list[dict]:
+    """读取 pipeline.csv 并返回记录字典列表。
+
+    - 文件不存在：打印提示并返回空列表（按 0 条处理）。
+    - 表头缺少必需列（如缺 drug_name 或文件为空）时抛 ValueError（带文件路径）。
+    """
+    csv_path = Path(path)
+    if not csv_path.exists():
+        print(f"提示：未找到 {csv_path}，pipeline 按 0 条处理")
+        return []
+    with csv_path.open("r", encoding="utf-8-sig", newline="") as fh:
+        reader = csv.DictReader(fh)
+        fieldnames = reader.fieldnames or []
+        missing = [col for col in _PIPELINE_COLUMNS if col not in fieldnames]
+        if missing:
+            raise ValueError(
+                f"pipeline.csv 表头缺少列 {missing}：{csv_path}（实际表头：{fieldnames}）"
+            )
+        return [dict(row) for row in reader]
+
+
+def load_pipeline(conn: sqlite3.Connection, rows: Iterable[Mapping]) -> LoadResult:
+    """把管线记录幂等写入 pipeline 表（INSERT OR REPLACE，主键 drug_name）。
+
+    approved_year 为空或非法时写 NULL；其余字段统一转文本（缺失写空串）。
+    返回 LoadResult：loaded 为写入条数，skipped 为 drug_name 为空或非映射的条数。
+    函数结束时已 commit，异常向上抛。
+    """
+    result = LoadResult()
+    for record in rows:
+        if not isinstance(record, Mapping):
+            result.skipped += 1
+            continue
+        drug_name = _to_text(record.get("drug_name")).strip()
+        if not drug_name:
+            result.skipped += 1
+            print("警告：pipeline.csv 中有记录缺少 drug_name，已跳过", file=sys.stderr)
+            continue
+        conn.execute(
+            _PIPELINE_INSERT_SQL,
+            (
+                drug_name,
+                _to_text(record.get("target_gene")).strip(),
+                _to_text(record.get("indications")).strip(),
+                _to_text(record.get("delivery_system")).strip(),
+                _to_text(record.get("company")).strip(),
+                _to_text(record.get("highest_phase")).strip(),
+                _to_text(record.get("status")).strip(),
+                _to_int_or_none(record.get("approved_year")),
+                _to_text(record.get("nct_ids")).strip(),
+                _to_text(record.get("source_url")).strip(),
+            ),
+        )
+        result.loaded += 1
+    conn.commit()
+    return result
+
+
+# ---------------------------------------------------------------------------
 # 总装载入口
 # ---------------------------------------------------------------------------
 
 
 def load_all(data_dir: Optional[Path] = None, db_path: Optional[str] = None) -> dict:
-    """确保数据库就绪，并把 data_dir 下的 trials 与 Markdown 文档幂等装载入库。
+    """确保数据库就绪，并把 data_dir 下的 trials、Markdown 文档与 pipeline 幂等装载入库。
 
     参数：
         data_dir: 数据目录，默认仓库根目录下 `data`；可为相对/绝对路径（支持中文）。
@@ -390,7 +482,8 @@ def load_all(data_dir: Optional[Path] = None, db_path: Optional[str] = None) -> 
     返回统计字典，键：
         db_path、data_dir、trials_loaded、trials_skipped、literature_loaded、
         regulatory_loaded、documents_skipped、missing_fields、documents_total、
-        trials_total（后两项为装载后从库里 SELECT COUNT(*) 查得）。
+        trials_total、pipeline_loaded、pipeline_skipped、pipeline_total
+        （total 为装载后从库里 SELECT COUNT(*) 查得）。
     """
     data_root = Path(data_dir) if data_dir is not None and str(data_dir) != "" else REPO_ROOT / "data"
     database.init_database(db_path)
@@ -398,15 +491,18 @@ def load_all(data_dir: Optional[Path] = None, db_path: Optional[str] = None) -> 
     trials_json = data_root / "trials.json"
     literature_dir = data_root / "literature"
     regulatory_dir = data_root / "regulatory"
+    pipeline_csv = data_root / "pipeline.csv"
 
     conn = database.connect(db_path)
     try:
         trials_result = load_trials(conn, read_trials_json(trials_json))
         literature_result = load_documents(conn, iter_markdown_files(literature_dir))
         regulatory_result = load_documents(conn, iter_markdown_files(regulatory_dir))
+        pipeline_result = load_pipeline(conn, read_pipeline_csv(pipeline_csv))
 
         documents_total = conn.execute("SELECT COUNT(*) FROM documents").fetchone()[0]
         trials_total = conn.execute("SELECT COUNT(*) FROM trials").fetchone()[0]
+        pipeline_total = conn.execute("SELECT COUNT(*) FROM pipeline").fetchone()[0]
     finally:
         conn.close()
 
@@ -424,6 +520,9 @@ def load_all(data_dir: Optional[Path] = None, db_path: Optional[str] = None) -> 
         "missing_fields": dict(missing_fields),
         "documents_total": documents_total,
         "trials_total": trials_total,
+        "pipeline_loaded": pipeline_result.loaded,
+        "pipeline_skipped": pipeline_result.skipped,
+        "pipeline_total": pipeline_total,
     }
 
 
@@ -443,6 +542,11 @@ def _format_summary(summary: Mapping) -> list:
             f"监管 documents 条数：{summary['regulatory_loaded']}",
             f"documents 总行数：{summary['documents_total']}",
             f"trials 总行数：{summary['trials_total']}",
+            (
+                f"pipeline 装载条数：{summary['pipeline_loaded']}"
+                + (f"（跳过 {summary['pipeline_skipped']} 条）" if summary["pipeline_skipped"] else "")
+            ),
+            f"pipeline 总行数：{summary['pipeline_total']}",
         ]
     )
     missing = summary["missing_fields"]

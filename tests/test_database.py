@@ -411,6 +411,19 @@ class LoadDataTests(DatabaseTestCase):
             encoding="utf-8",
         )
 
+        self.pipeline_csv = self.data_dir / "pipeline.csv"
+        self.pipeline_csv.write_text(
+            "drug_name,target_gene,indications,delivery_system,company,highest_phase,status,approved_year,nct_ids,source_url\n"
+            "Patisiran,TTR,hATTR amyloidosis with polyneuropathy,Lipid nanoparticle (LNP),"
+            "Alnylam Pharmaceuticals,Approved,Approved,2018,"
+            "NCT01960348 | NCT03997383,https://example.org/label/patisiran\n"
+            '"Zerlasiran (SLN360)",LPA,Elevated lipoprotein(a),GalNAc conjugate,'
+            "Silence Therapeutics,Phase 2,Completed,,NCT05537571,"
+            "https://clinicaltrials.gov/study/NCT05537571\n"
+            ",,Missing drug name,,,,,,,\n",
+            encoding="utf-8",
+        )
+
     def _documents_by_id(self):
         rows = self.query_readonly("SELECT * FROM documents")
         return {row["doc_id"]: row for row in rows}
@@ -584,16 +597,50 @@ class LoadDataTests(DatabaseTestCase):
         self.assertEqual(summary["regulatory_loaded"], 0)
         self.assertEqual(summary["trials_total"], 0)
         self.assertEqual(summary["documents_total"], 0)
+        self.assertEqual(summary["pipeline_loaded"], 0)
+        self.assertEqual(summary["pipeline_total"], 0)
         self.assertEqual(summary["missing_fields"], {})
         self.assertTrue(missing_db.exists())
         self.assertEqual(set(database.list_tables(missing_db)), EXPECTED_TABLES)
         text = out.getvalue()
         self.assertIn("未找到", text)
         self.assertIn("trials 按 0 条处理", text)
+        self.assertIn("pipeline 按 0 条处理", text)
+
+    def test_load_pipeline_csv_idempotent_and_types(self):
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            summary = load_data.load_all(self.data_dir, self.db_path)
+        self.assertEqual(summary["pipeline_loaded"], 2)
+        self.assertEqual(summary["pipeline_skipped"], 1)
+        self.assertEqual(summary["pipeline_total"], 2)
+
+        rows = {row["drug_name"]: row for row in self.query_readonly("SELECT * FROM pipeline")}
+        self.assertEqual(set(rows), {"Patisiran", "Zerlasiran (SLN360)"})
+        pat = rows["Patisiran"]
+        self.assertEqual(pat["target_gene"], "TTR")
+        self.assertEqual(pat["delivery_system"], "Lipid nanoparticle (LNP)")
+        self.assertEqual(pat["highest_phase"], "Approved")
+        self.assertEqual(pat["status"], "Approved")
+        self.assertEqual(pat["approved_year"], 2018)
+        self.assertEqual(pat["nct_ids"], "NCT01960348 | NCT03997383")
+        self.assertEqual(pat["source_url"], "https://example.org/label/patisiran")
+
+        zer = rows["Zerlasiran (SLN360)"]
+        self.assertEqual(zer["target_gene"], "LPA")
+        self.assertIsNone(zer["approved_year"])
+        self.assertEqual(zer["highest_phase"], "Phase 2")
+        self.assertEqual(zer["status"], "Completed")
+
+        # 重复装载幂等，行数不变
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            summary2 = load_data.load_all(self.data_dir, self.db_path)
+        self.assertEqual(summary2["pipeline_loaded"], 2)
+        self.assertEqual(summary2["pipeline_total"], 2)
+        self.assertEqual(self.query_readonly("SELECT COUNT(*) FROM pipeline")[0][0], 2)
 
     def test_main_cli_prints_counts(self):
         out = io.StringIO()
-        with contextlib.redirect_stdout(out):
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
             rc = load_data.main(["--db", str(self.db_path), "--data-dir", str(self.data_dir)])
         self.assertEqual(rc, 0)
         text = out.getvalue()
@@ -602,6 +649,8 @@ class LoadDataTests(DatabaseTestCase):
         self.assertIn("监管 documents 条数：1", text)
         self.assertIn("documents 总行数：2", text)
         self.assertIn("trials 总行数：1", text)
+        self.assertIn("pipeline 装载条数：2（跳过 1 条）", text)
+        self.assertIn("pipeline 总行数：2", text)
 
 
 if __name__ == "__main__":
