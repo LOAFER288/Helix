@@ -1,0 +1,28 @@
+{
+  "source": "openFDA drug label API",
+  "fetched_at": "2026-12-15T21:57:54+08:00",
+  "requested": [
+    "patisiran",
+    "givosiran",
+    "lumasiran",
+    "inclisiran",
+    "vutrisiran",
+    "nedosiran",
+    "fitusiran",
+    "plozasiran"
+  ],
+  "found": [
+    "patisiran",
+    "givosiran",
+    "lumasiran",
+    "inclisiran",
+    "vutrisiran",
+    "nedosiran",
+    "fitusiran",
+    "plozasiran"
+  ],
+  "not_found": [],
+  "skipped_missing_sections": [],
+  "sections_total": 38,
+  "chars_total": 88882
+}

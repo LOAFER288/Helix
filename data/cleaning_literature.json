@@ -1,0 +1,52 @@
+{
+  "source": "NCBI E-utilities (PubMed)",
+  "fetched_at": "2026-12-15T21:53:54+08:00",
+  "queries": {
+    "clinical": {
+      "query": "(siRNA[Title/Abstract] OR \"small interfering RNA\"[Title/Abstract]) AND (\"clinical trial\"[Title/Abstract] OR \"phase 1\"[Title/Abstract] OR \"phase 2\"[Title/Abstract] OR \"phase 3\"[Title/Abstract] OR \"FDA-approved\"[Title/Abstract] OR \"approved\"[Title/Abstract]) AND 2019:2026[dp]",
+      "count": 1035,
+      "retrieved": 100,
+      "final_docs": 95
+    },
+    "modification": {
+      "query": "(siRNA[Title/Abstract] OR \"small interfering RNA\"[Title/Abstract]) AND (\"chemical modification\"[Title/Abstract] OR \"2'-O-methyl\"[Title/Abstract] OR \"2'-fluoro\"[Title/Abstract] OR phosphorothioate[Title/Abstract] OR \"chemically modified\"[Title/Abstract]) AND 2019:2026[dp]",
+      "count": 325,
+      "retrieved": 100,
+      "final_docs": 99
+    },
+    "delivery": {
+      "query": "(siRNA[Title/Abstract] OR \"small interfering RNA\"[Title/Abstract]) AND (GalNAc[Title/Abstract] OR \"lipid nanoparticle\"[Title/Abstract] OR LNP[Title/Abstract] OR delivery[Title/Abstract] OR conjugate[Title/Abstract]) AND 2019:2026[dp]",
+      "count": 5708,
+      "retrieved": 100,
+      "final_docs": 100
+    },
+    "offtarget_immuno": {
+      "query": "(siRNA[Title/Abstract] OR \"small interfering RNA\"[Title/Abstract]) AND (\"off-target\"[Title/Abstract] OR immunogenicity[Title/Abstract] OR \"immune response\"[Title/Abstract] OR \"innate immune\"[Title/Abstract] OR toxicity[Title/Abstract]) AND 2019:2026[dp]",
+      "count": 2822,
+      "retrieved": 100,
+      "final_docs": 100
+    },
+    "pk_safety": {
+      "query": "(siRNA[Title/Abstract] OR \"small interfering RNA\"[Title/Abstract]) AND (pharmacokinetics[Title/Abstract] OR pharmacodynamics[Title/Abstract] OR \"plasma stability\"[Title/Abstract] OR safety[Title/Abstract] OR hepatotoxicity[Title/Abstract]) AND 2019:2026[dp]",
+      "count": 1248,
+      "retrieved": 100,
+      "final_docs": 99
+    },
+    "review": {
+      "query": "(siRNA[Title/Abstract] OR \"small interfering RNA\"[Title/Abstract]) AND (review[pt] OR \"review article\"[Title/Abstract] OR perspective[Title/Abstract] OR \"therapeutic oligonucleotide\"[Title/Abstract]) AND 2019:2026[dp]",
+      "count": 2674,
+      "retrieved": 100,
+      "final_docs": 95
+    }
+  },
+  "total_pmids_fetched": 600,
+  "unique_pmids": 499,
+  "skipped_no_abstract": 5,
+  "skipped_other": 7,
+  "final_docs": 487,
+  "final_chars": 828409,
+  "skipped_book_article": 7,
+  "not_returned_by_efetch": 0,
+  "errors": [],
+  "elapsed_seconds": 313.74
+}

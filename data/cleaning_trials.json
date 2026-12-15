@@ -1,0 +1,109 @@
+{
+  "source": "ClinicalTrials.gov API v2",
+  "api_endpoint": "https://clinicaltrials.gov/api/v2/studies",
+  "fetched_at": "2026-12-15T13:59:03Z",
+  "queries": {
+    "intr": {
+      "query": "query.intr=siRNA",
+      "total_count": 183,
+      "fetched": 183,
+      "pages": 2,
+      "requests": 2
+    },
+    "term": {
+      "query": "query.term=\"small interfering RNA\"",
+      "total_count": 220,
+      "fetched": 220,
+      "pages": 3,
+      "requests": 3
+    }
+  },
+  "raw_records": 403,
+  "records_without_nct_id": 0,
+  "unique_nct": 220,
+  "term_only_records": 37,
+  "kept_from_intr": 183,
+  "kept_term_only": 37,
+  "dropped_irrelevant": 0,
+  "dropped_ratio": 0.0,
+  "term_only_without_keyword": 15,
+  "flagged_term_only_no_keyword": [
+    {
+      "nct_id": "NCT01808638",
+      "title": "Atu027 Plus Gemcitabine in Advanced or Metastatic Pancreatic Cancer (Atu027-I-02)"
+    },
+    {
+      "nct_id": "NCT02535416",
+      "title": "A Study of ARC-520 at Varying Infusion Rates in Healthy Adult Volunteers"
+    },
+    {
+      "nct_id": "NCT02596347",
+      "title": "The Role of JAK2 in Alveolar Macrophages (AM's) in Chronic Beryllium Disease (CBD)"
+    },
+    {
+      "nct_id": "NCT02948855",
+      "title": "Regulation of LncRNA For Breg in Patients With Thymoma and Autoimmune Diseases"
+    },
+    {
+      "nct_id": "NCT03020017",
+      "title": "NU-0129 in Treating Patients With Recurrent Glioblastoma or Gliosarcoma Undergoing Surgery"
+    },
+    {
+      "nct_id": "NCT03350451",
+      "title": "An Extension Study of an Investigational Drug, Lumasiran (ALN-GO1), in Participants With Primary Hyperoxaluria Type 1"
+    },
+    {
+      "nct_id": "NCT03819387",
+      "title": "A Study of NBF-006 in Non-Small Cell Lung, Pancreatic, or Colorectal Cancer"
+    },
+    {
+      "nct_id": "NCT04267393",
+      "title": "Safety and Effectiveness of BMS-986263 in Adults With Compensated Cirrhosis (Liver Disease) From Nonalcoholic Steatohepatitis (NASH)"
+    },
+    {
+      "nct_id": "NCT04278326",
+      "title": "Primary Organoid Models and Combined Nucleic Acids Therapeutics for Anti-HPV Treatments"
+    },
+    {
+      "nct_id": "NCT05622929",
+      "title": "Cluster Randomized Trial of a Digital Quality Improvement Intervention on LDLCholesterol Control"
+    },
+    {
+      "nct_id": "NCT05747924",
+      "title": "Phase 1/2 Study of AOC 1020 in Participants With Facioscapulohumeral Muscular Dystrophy (FSHD)"
+    },
+    {
+      "nct_id": "NCT07298668",
+      "title": "Cardiovascular Risk Factors in Middle Eastern Patients With Stroke"
+    },
+    {
+      "nct_id": "NCT07355894",
+      "title": "Health Enhanced Artery Risk Tracking With Widespread Implementation and Screening Effort in ASCVD (HEARTWISE-ASCVD)"
+    },
+    {
+      "nct_id": "NCT07502820",
+      "title": "The POWER Trial: Personalised Dose Optimisation With Adjuvant Tamoxifen Therapy in Breast cancER"
+    },
+    {
+      "nct_id": "NCT07973342",
+      "title": "Safety, Tolerability, Pharmacokinetic, and Pharmacodynamic Study of DYNE-302 in Participants With Facioscapulohumeral Muscular Dystrophy"
+    }
+  ],
+  "final": 220,
+  "relevance_rule": "不做二次关键词丢弃：ClinicalTrials.gov 的 query.intr=siRNA（干预措施字段）与 query.term=\"small interfering RNA\" 已是结构化检索条件；实测按标题/简介/干预描述再过滤会误删 Inclisiran、Lumasiran、ARC-520 等只登记代号的真实 siRNA 试验。仅对“只被 term 命中且文本中找不到关键词”的记录做标记（term_only_without_keyword），供人工复核，不丢弃",
+  "relevance_keywords": [
+    "siRNA",
+    "small interfering RNA",
+    "small interfering ribonucleic acid",
+    "short interfering RNA",
+    "interfering ribonucleic acid",
+    "RNA interference",
+    "RNAi"
+  ],
+  "duration_seconds": 18.41,
+  "output_files": {
+    "trials": "data/trials.json",
+    "stats": "data/cleaning_trials.json",
+    "raw_dir": "crawler/raw/ctgov"
+  }
+}
