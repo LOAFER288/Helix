@@ -150,13 +150,16 @@ def answer_question(
     temperature: float = 0.2,
     log: bool = True,
     min_similarity: Optional[float] = None,
+    extra_context: str = "",
+    route: str = "rag",
 ) -> dict:
     """回答一个问题的完整链路，返回结构化结果（不直接打印）。
 
-    返回键：query、answer、route（恒为 "rag"）、sources（每条含 ref、标题、年份、
-    来源类型、链接、cited 是否被引用）、hits（原始命中）、retrieval（检索信息）、
-    used_llm、model、prompt_tokens、completion_tokens、citations、invalid_citations、
-    uncited_refs、latency_ms、log_id、log_error。
+    返回键：query、answer、route（默认 "rag"，混合查询场景可传 "hybrid"）、sources
+    （每条含 ref、标题、年份、来源类型、链接、cited 是否被引用）、hits（原始命中）、
+    retrieval（检索信息）、used_llm、model、prompt_tokens、completion_tokens、
+    citations、invalid_citations、uncited_refs、latency_ms、log_id、log_error。
+    extra_context 为额外附带的【数据库查询结果】文本（混合查询时由上层传入）。
     llm 为空时按 `.env` 创建 DeepSeekClient（缺密钥会抛 rag.llm.LLMError）。
     """
     started = time.time()
@@ -190,7 +193,7 @@ def answer_question(
             from rag.llm import DeepSeekClient
 
             llm = DeepSeekClient()
-        messages = build_qa_messages(clean_query, hits)
+        messages = build_qa_messages(clean_query, hits, extra_context=extra_context)
         result = llm.chat(messages, temperature=temperature)
         answer = (result.get("content") or "").strip() or NO_ANSWER_TEXT
         used_llm = True
@@ -230,7 +233,7 @@ def answer_question(
                 retrieved_context=json.dumps(context_payload, ensure_ascii=False),
                 bot_response=answer,
                 session_id=session_id,
-                route="rag",
+                route=route,
                 sources=json.dumps(sources, ensure_ascii=False),
                 latency_ms=latency_ms,
                 path=db_path,
@@ -241,7 +244,7 @@ def answer_question(
     return {
         "query": clean_query,
         "answer": answer,
-        "route": "rag",
+        "route": route,
         "sources": sources,
         "hits": hits,
         "retrieval": retrieval,
