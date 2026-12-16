@@ -356,6 +356,85 @@ def _show_sql_details(result: dict) -> None:
 # ---------------------------------------------------------------------------
 
 
+def _pair_messages(messages: list[dict]) -> list[dict]:
+    """把 session_state 里一问一答的扁平消息列表整理成问答对。
+
+    返回按提问先后顺序排列的列表，每项 {"query": str, "message": dict | None}；
+    没有配到回答的提问（异常或未完成）message 为 None，渲染时给出提示。
+    """
+    pairs: list[dict] = []
+    pending_query: Optional[str] = None
+    for message in messages or []:
+        role = message.get("role")
+        if role == "user":
+            if pending_query is not None:
+                pairs.append({"query": pending_query, "message": None})
+            pending_query = message.get("content", "")
+        elif role == "assistant":
+            pairs.append({"query": pending_query or "", "message": message})
+            pending_query = None
+    if pending_query is not None:
+        pairs.append({"query": pending_query, "message": None})
+    return pairs
+
+
+def _render_qa_pair(pair: dict, index: int) -> None:
+    """渲染一组问答（问题 + 路线标签 + 回答 + 引用/SQL 明细 + 反馈）。"""
+    st.markdown(f"**问：** {pair.get('query', '')}")
+    message = pair.get("message")
+    if not message:
+        st.caption("该问题没有生成回答。")
+        return
+    result = message.get("result", {})
+    route = result.get("route", "rag")
+    route_label = {"rag": "文献问答", "sql": "结构化查询（SQL）", "hybrid": "混合：SQL + 文献解释"}.get(route, route)
+    routing = result.get("routing", {})
+    badges = [f"路线：{route_label}"]
+    if routing.get("method"):
+        badges.append(f"判定：{routing['method']}")
+    if result.get("template") and result.get("template") != "llm_generated":
+        badges.append(f"模板：{result['template']}")
+    if result.get("used_llm"):
+        badges.append("模型：DeepSeek")
+    elif result.get("ok"):
+        badges.append("未调用大模型")
+    st.caption("｜".join(badges) + f"｜耗时 {result.get('latency_ms', 0)} ms")
+
+    if result.get("ok"):
+        st.markdown(result.get("answer", ""))
+    else:
+        st.warning(result.get("answer", "回答失败"))
+        if result.get("error"):
+            st.caption(f"失败原因：{result['error']}")
+        if "DEEPSEEK_API_KEY" in str(result.get("error", "")) and route in ("rag", "hybrid"):
+            st.caption("提示：配置 `.env` 中的 DEEPSEEK_API_KEY 后可获得带引用的文献回答；结构化查询类问题（如“已获批的 siRNA 药物有哪些？”）不需要密钥即可使用。")
+
+    _show_sources(result.get("sources") or [])
+    _show_sql_details(result)
+
+    log_id = result.get("log_id")
+    if log_id:
+        feedback_state = message.get("feedback")
+        if feedback_state:
+            st.caption(f"已反馈：{'有用' if feedback_state == 'up' else '没用'}")
+        else:
+            col_up, col_down, _ = st.columns([1, 1, 6])
+            if col_up.button("有用", key=f"fb_up_{index}_{log_id}"):
+                try:
+                    database.save_feedback(int(log_id), "up")
+                    message["feedback"] = "up"
+                except Exception as exc:
+                    st.error(f"反馈写入失败：{exc}")
+                st.rerun()
+            if col_down.button("没用", key=f"fb_down_{index}_{log_id}"):
+                try:
+                    database.save_feedback(int(log_id), "down")
+                    message["feedback"] = "down"
+                except Exception as exc:
+                    st.error(f"反馈写入失败：{exc}")
+                st.rerun()
+
+
 def render_qa_tab() -> None:
     st.subheader("智能问答")
     st.caption(
@@ -387,63 +466,23 @@ def render_qa_tab() -> None:
             st.rerun()
 
     messages = st.session_state.get("qa_messages", [])
-    if not messages:
+    pairs = _pair_messages(messages)
+    if not pairs:
         st.info("还没有提问。可以先试试上面的示例问题，或从“管线速查”“试验复盘”页签浏览数据。")
         return
 
-    for index, message in enumerate(messages):
-        if message.get("role") == "user":
-            st.markdown(f"**问：** {message.get('content', '')}")
-            continue
-        result = message.get("result", {})
-        route = result.get("route", "rag")
-        route_label = {"rag": "文献问答", "sql": "结构化查询（SQL）", "hybrid": "混合：SQL + 文献解释"}.get(route, route)
-        routing = result.get("routing", {})
-        badges = [f"路线：{route_label}"]
-        if routing.get("method"):
-            badges.append(f"判定：{routing['method']}")
-        if result.get("template") and result.get("template") != "llm_generated":
-            badges.append(f"模板：{result['template']}")
-        if result.get("used_llm"):
-            badges.append("模型：DeepSeek")
-        elif result.get("ok"):
-            badges.append("未调用大模型")
-        st.caption("｜".join(badges) + f"｜耗时 {result.get('latency_ms', 0)} ms")
+    # 最新一问一答置顶显示，历史记录收进折叠面板，避免长对话把新回答挤到屏幕下方
+    latest_index = len(pairs) - 1
+    _render_qa_pair(pairs[latest_index], latest_index)
 
-        if result.get("ok"):
-            st.markdown(result.get("answer", ""))
-        else:
-            st.warning(result.get("answer", "回答失败"))
-            if result.get("error"):
-                st.caption(f"失败原因：{result['error']}")
-            if "DEEPSEEK_API_KEY" in str(result.get("error", "")) and route in ("rag", "hybrid"):
-                st.caption("提示：配置 `.env` 中的 DEEPSEEK_API_KEY 后可获得带引用的文献回答；结构化查询类问题（如“已获批的 siRNA 药物有哪些？”）不需要密钥即可使用。")
-
-        _show_sources(result.get("sources") or [])
-        _show_sql_details(result)
-
-        log_id = result.get("log_id")
-        if log_id:
-            feedback_state = message.get("feedback")
-            if feedback_state:
-                st.caption(f"已反馈：{'有用' if feedback_state == 'up' else '没用'}")
-            else:
-                col_up, col_down, _ = st.columns([1, 1, 6])
-                if col_up.button("有用", key=f"fb_up_{index}_{log_id}"):
-                    try:
-                        database.save_feedback(int(log_id), "up")
-                        message["feedback"] = "up"
-                    except Exception as exc:
-                        st.error(f"反馈写入失败：{exc}")
-                    st.rerun()
-                if col_down.button("没用", key=f"fb_down_{index}_{log_id}"):
-                    try:
-                        database.save_feedback(int(log_id), "down")
-                        message["feedback"] = "down"
-                    except Exception as exc:
-                        st.error(f"反馈写入失败：{exc}")
-                    st.rerun()
+    history = pairs[:latest_index]
+    if history:
         st.divider()
+        with st.expander(f"历史问答（{len(history)} 条，点击展开）", expanded=False):
+            for index in range(len(history) - 1, -1, -1):
+                _render_qa_pair(history[index], index)
+                if index > 0:
+                    st.divider()
 
 
 def render_pipeline_tab(db_path: Optional[str]) -> None:
