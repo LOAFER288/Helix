@@ -23,7 +23,7 @@ import re
 import sys
 import time
 from pathlib import Path
-from typing import Any, Optional, Sequence
+from typing import Any, Callable, Optional, Sequence
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
@@ -72,6 +72,7 @@ def _source_entry(index: int, hit: dict) -> dict:
         "url": hit.get("url") or "",
         "pmid": hit.get("pmid") or "",
         "doi": hit.get("doi") or "",
+        "excerpt": (hit.get("text") or "")[:1200],
         "cited": False,
     }
 
@@ -152,6 +153,8 @@ def answer_question(
     min_similarity: Optional[float] = None,
     extra_context: str = "",
     route: str = "rag",
+    original_query: str | None = None,
+    on_delta: Callable[[str], None] | None = None,
 ) -> dict:
     """回答一个问题的完整链路，返回结构化结果（不直接打印）。
 
@@ -183,6 +186,7 @@ def answer_question(
     invalid_citations: list[int] = []
     uncited_refs: list[str] = []
     used_llm = False
+    stream_error = ""
     model = ""
     prompt_tokens = completion_tokens = 0
 
@@ -194,7 +198,9 @@ def answer_question(
 
             llm = DeepSeekClient()
         messages = build_qa_messages(clean_query, hits, extra_context=extra_context)
-        result = llm.chat(messages, temperature=temperature)
+        stream_options = {"on_delta": on_delta} if on_delta is not None else {}
+        result = llm.chat(messages, temperature=temperature, **stream_options)
+        stream_error = result.get("stream_error", "")
         answer = (result.get("content") or "").strip() or NO_ANSWER_TEXT
         used_llm = True
         model = str(result.get("model") or "")
@@ -229,7 +235,7 @@ def answer_question(
                 for hit in hits
             ]
             log_id = database.save_log(
-                clean_query,
+                original_query or clean_query,
                 retrieved_context=json.dumps(context_payload, ensure_ascii=False),
                 bot_response=answer,
                 session_id=session_id,
@@ -242,7 +248,8 @@ def answer_question(
             log_error = f"{type(exc).__name__}: {exc}"
 
     return {
-        "query": clean_query,
+        "query": original_query or clean_query,
+        "stream_error": stream_error,
         "answer": answer,
         "route": route,
         "sources": sources,

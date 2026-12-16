@@ -682,6 +682,21 @@ class AppTestTests(SqlFixture):
             self.assertFalse(at.tabs)
             self.assertNotIn("qa_messages", at.session_state)
 
+    def test_followup_and_new_session(self):
+        at = self._run_app({"DEEPSEEK_API_KEY": "", "DASHSCOPE_API_KEY": ""})
+        first_session = at.session_state["qa_session_id"]
+        for query in ("已完成的临床试验有哪些？", "其中三期的有多少项？"):
+            at.text_input(key="qa_input").set_value(query)
+            next(b for b in at.button if b.label == "提问").click().run()
+            self.assertFalse(at.exception)
+        self.assertTrue(any("结合上文" in c.value and "已完成" in c.value for c in at.caption))
+        self.assertEqual(at.session_state["qa_messages"][-1]["result"]["rows"], [{"试验数量": 1}])
+        at.button(key="new_chat").click().run()
+        self.assertFalse(at.exception)
+        self.assertNotEqual(first_session, at.session_state["qa_session_id"])
+        self.assertEqual(at.session_state["qa_messages"], [])
+        self.assertEqual(self.query("SELECT COUNT(*) FROM chat_logs"), [(2,)])
+
     def test_password_gate(self):
         at = self._run_app({"SIRNA_DB_PATH": self.db_path, "APP_PASSWORD": "secret-123"})
         self.assertEqual(list(at.exception), [])

@@ -22,7 +22,7 @@ import json
 import sys
 import time
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional, Sequence
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
@@ -30,6 +30,7 @@ if str(REPO_ROOT) not in sys.path:
 
 import database  # noqa: E402
 from rag import qa, sql_agent  # noqa: E402
+from rag.conversation import needs_subject, resolve_followup  # noqa: E402
 from rag.router import classify_route  # noqa: E402
 
 
@@ -41,6 +42,7 @@ def _base_result(query: str, route: str, routing: dict, started: float) -> dict:
         "ok": False,
         "answer": "",
         "error": "",
+        "stream_error": "",
         "sources": [],
         "sql": "",
         "params": [],
@@ -62,7 +64,9 @@ def _base_result(query: str, route: str, routing: dict, started: float) -> dict:
 def _normalize_rag(result: dict, base: dict) -> dict:
     base.update(
         {
-            "ok": True,
+            "ok": not result.get("stream_error"),
+            "error": result.get("stream_error", ""),
+            "stream_error": result.get("stream_error", ""),
             "answer": result.get("answer", ""),
             "sources": result.get("sources", []),
             "used_llm": bool(result.get("used_llm")),
@@ -91,6 +95,7 @@ def _normalize_sql(result: dict, base: dict) -> dict:
             "columns": result.get("columns", []),
             "rows": result.get("rows", []),
             "row_count": int(result.get("row_count") or 0),
+            "total_count": result.get("total_count"),
             "truncated": bool(result.get("truncated")),
             "used_llm": bool(result.get("used_llm")),
             "model": result.get("model", ""),
@@ -115,6 +120,7 @@ def _run_hybrid(
     log: bool,
     min_similarity: Optional[float],
     base: dict,
+    on_delta: Callable[[str], None] | None = None,
 ) -> dict:
     started = time.time()
     sql_result: Optional[dict] = None
@@ -146,6 +152,7 @@ def _run_hybrid(
             min_similarity=min_similarity,
             extra_context=extra_context,
             route="hybrid",
+            on_delta=on_delta,
         )
     except Exception as exc:
         rag_error = f"{type(exc).__name__}: {exc}"
@@ -198,7 +205,7 @@ def _run_hybrid(
                 "rag": sources,
             }
             log_id = database.save_log(
-                query,
+                base["query"],
                 retrieved_context=json.dumps(context_payload, ensure_ascii=False),
                 bot_response=answer,
                 session_id=session_id,
@@ -210,7 +217,7 @@ def _run_hybrid(
             if sql_result is not None:
                 tool_log_id = database.save_tool_log(
                     log_id,
-                    query,
+                    base["query"],
                     sql_result.get("sql", ""),
                     sql_ok,
                     int(sql_result.get("row_count") or 0),
@@ -220,11 +227,13 @@ def _run_hybrid(
         except Exception as exc:
             log_error = f"{type(exc).__name__}: {exc}"
 
+    stream_error = (rag_result or {}).get("stream_error", "")
     base.update(
         {
-            "ok": bool(sql_ok or rag_ok),
+            "ok": bool(sql_ok or (rag_ok and not stream_error)),
             "answer": answer,
-            "error": "" if (sql_ok or rag_ok) else (rag_error or sql_error),
+            "error": stream_error or ("" if sql_ok or rag_ok else rag_error or sql_error),
+            "stream_error": stream_error,
             "sources": sources,
             "sql": (sql_result or {}).get("sql", ""),
             "params": (sql_result or {}).get("params", []),
@@ -232,6 +241,7 @@ def _run_hybrid(
             "columns": (sql_result or {}).get("columns", []),
             "rows": (sql_result or {}).get("rows", []),
             "row_count": int((sql_result or {}).get("row_count") or 0),
+            "total_count": (sql_result or {}).get("total_count"),
             "truncated": bool((sql_result or {}).get("truncated")),
             "used_llm": used_llm,
             "model": (rag_result or {}).get("model", "") or (sql_result or {}).get("model", ""),
@@ -244,7 +254,7 @@ def _run_hybrid(
             "tool_log_id": tool_log_id,
             "log_error": log_error,
             "sql_ok": sql_ok,
-            "rag_ok": rag_ok,
+            "rag_ok": rag_ok and not stream_error,
         }
     )
     return base
@@ -262,25 +272,45 @@ def answer_query(
     log: bool = True,
     min_similarity: Optional[float] = None,
     allow_llm_router: bool = True,
+    history: Sequence[dict] | None = None,
+    on_delta: Callable[[str], None] | None = None,
 ) -> dict:
     """统一问答入口，返回统一结构的字典（不抛业务异常，失败写在 ok/error 里）。
 
     路由判定：规则优先；规则拿不准且传入了 llm 时，允许调用大模型兜底分类。
     llm / embedder 为 None 时由下层按 `.env` 创建（缺密钥时对应路线会失败并如实说明）。
+    history 由调用方提供本会话之前的 user/assistant 消息，不从全局日志加载。
+    on_delta 仅推送回答正文增量，完成后以结果中的 answer 为准（含 SQL 表或中断提示）。
     """
     started = time.time()
     clean_query = (query or "").strip()
     if not clean_query:
         raise ValueError("问题不能为空")
 
-    decision = classify_route(clean_query, llm=llm if allow_llm_router else None)
+    resolved = resolve_followup(clean_query, history)
+    if history and resolved == clean_query and needs_subject(clean_query):
+        reason = "无法从最近对话确定唯一对象"
+        base = _base_result(clean_query, "rag", {"route": "rag", "method": "clarify", "reason": reason}, started)
+        base.update(ok=True, resolved_query=resolved, answer="请补充你指的是哪种药物、哪项试验或哪个主题，以便查找对应资料。")
+        if log:
+            try:
+                base["log_id"] = database.save_log(
+                    clean_query, retrieved_context="[]", bot_response=base["answer"],
+                    session_id=session_id, route="rag", sources="[]", latency_ms=base["latency_ms"], path=db_path,
+                )
+            except Exception as exc:
+                base["log_error"] = f"{type(exc).__name__}: {exc}"
+        return base
+    decision = classify_route(resolved, llm=llm if allow_llm_router else None)
     route = decision["route"]
     base = _base_result(clean_query, route, decision, started)
+    base["resolved_query"] = resolved
 
     if route == "sql":
         try:
             result = sql_agent.answer_sql_question(
-                clean_query, db_path=db_path, llm=llm, session_id=session_id, log=log
+                resolved, db_path=db_path, llm=llm, session_id=session_id, log=log,
+                original_query=clean_query,
             )
         except Exception as exc:
             base.update(
@@ -297,7 +327,9 @@ def answer_query(
     if route == "rag":
         try:
             result = qa.answer_question(
-                clean_query,
+                resolved,
+                original_query=clean_query,
+                on_delta=on_delta,
                 db_path=db_path,
                 session_id=session_id,
                 top_k=top_k,
@@ -321,7 +353,7 @@ def answer_query(
         return _normalize_rag(result, base)
 
     return _run_hybrid(
-        clean_query,
+        resolved,
         db_path=db_path,
         session_id=session_id,
         llm=llm,
@@ -332,4 +364,5 @@ def answer_query(
         log=log,
         min_similarity=min_similarity,
         base=base,
+        on_delta=on_delta,
     )

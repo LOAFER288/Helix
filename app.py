@@ -24,7 +24,7 @@ import io
 import json
 import sqlite3
 import sys
-from datetime import datetime
+from uuid import uuid4
 from pathlib import Path
 from typing import Any, Optional
 
@@ -376,6 +376,9 @@ def _show_sources(sources: list[dict]) -> None:
             if url:
                 line += f"  \n<{url}>"
             st.markdown(line)
+            if entry.get("excerpt"):
+                st.caption("检索到的原文节选")
+                st.text(entry["excerpt"])
 
 
 def _show_sql_details(result: dict) -> None:
@@ -389,7 +392,9 @@ def _show_sql_details(result: dict) -> None:
         st.code(sql, language="sql")
         rows = result.get("rows") or []
         if rows:
-            st.caption(f"返回 {len(rows)} 行" + ("（结果已截断）" if result.get("truncated") else ""))
+            total = result.get("total_count")
+            prefix = f"共匹配 {total} 条，" if total is not None else ""
+            st.caption(prefix + f"返回 {len(rows)} 行" + ("（结果已截断）" if result.get("truncated") else ""))
             st.dataframe(rows, width="stretch", hide_index=True)
         if not result.get("ok") and result.get("error"):
             st.error(f"查询错误：{result['error']}")
@@ -430,6 +435,9 @@ def _render_qa_pair(pair: dict, index: int) -> None:
         st.caption("该问题没有生成回答。")
         return
     result = message.get("result", {})
+    resolved = result.get("resolved_query")
+    if resolved and resolved != pair.get("query"):
+        st.caption(f"结合上文，本次按“{resolved}”查询")
     route = result.get("route", "rag")
     route_label = {"rag": "文献问答", "sql": "结构化查询（SQL）", "hybrid": "混合：SQL + 文献解释"}.get(route, route)
     routing = result.get("routing", {})
@@ -454,6 +462,8 @@ def _render_qa_pair(pair: dict, index: int) -> None:
         if "DEEPSEEK_API_KEY" in str(result.get("error", "")) and route in ("rag", "hybrid"):
             st.caption("提示：配置 `.env` 中的 DEEPSEEK_API_KEY 后可获得带引用的文献回答；结构化查询类问题（如“已获批的 siRNA 药物有哪些？”）不需要密钥即可使用。")
 
+    if result.get("invalid_citations"):
+        st.warning("回答包含无法对应到资料的引用编号，请核对原文。")
     _show_sources(result.get("sources") or [])
     _show_sql_details(result)
 
@@ -488,6 +498,20 @@ EXAMPLE_QUESTIONS = [
 ]
 
 
+def _recent_history(messages: list[dict]) -> list[dict]:
+    """只保留最近连续成功的三轮，避免失败后回指到更早的无关话题。"""
+    history = []
+    for pair in reversed(_pair_messages(messages[-6:])):
+        result = (pair["message"] or {}).get("result", {})
+        if not result.get("ok") or result.get("stream_error") or result.get("routing", {}).get("method") == "clarify":
+            break
+        history[:0] = [
+            {"role": "user", "content": result.get("resolved_query") or pair["query"]},
+            {"role": "assistant", "content": result.get("answer", "")},
+        ]
+    return history
+
+
 def render_qa_tab() -> None:
     st.subheader("智能问答")
     st.caption(
@@ -498,7 +522,13 @@ def render_qa_tab() -> None:
     if "qa_messages" not in st.session_state:
         st.session_state["qa_messages"] = []
     if "qa_session_id" not in st.session_state:
-        st.session_state["qa_session_id"] = "web-" + datetime.now().strftime("%Y%m%d-%H%M%S")
+        st.session_state["qa_session_id"] = "web-" + uuid4().hex
+    if st.session_state["qa_messages"]:
+        if st.button("开始新对话", key="new_chat", help="清空本页对话，已保存的问答日志仍保留。"):
+            st.session_state["qa_messages"] = []
+            st.session_state["qa_session_id"] = "web-" + uuid4().hex
+            st.session_state.pop("qa_input", None)
+            st.rerun()
 
     # 示例问题快捷按钮：点击后把问题填进输入框（通过 session_state 传递，兼容 AppTest）
     st.caption("可以试试这些示例问题（点击填入）：")
@@ -518,11 +548,22 @@ def render_qa_tab() -> None:
         if not clean:
             st.warning("请输入问题后再提交。")
         else:
-            st.session_state["qa_messages"].append({"role": "user", "content": clean})
             from rag.agent import answer_query
 
+            messages = st.session_state["qa_messages"]
+            prior = _recent_history(messages)
+            messages.append({"role": "user", "content": clean})
+            preview = st.empty()
+            chunks: list[str] = []
+
+            def show_delta(text: str) -> None:
+                chunks.append(text)
+                preview.markdown("".join(chunks) + " ▌")
+
             with st.spinner("正在检索与生成回答…"):
-                result = answer_query(clean, session_id=st.session_state["qa_session_id"])
+                result = answer_query(clean, session_id=st.session_state["qa_session_id"],
+                                      history=prior, on_delta=show_delta)
+            preview.empty()
             st.session_state["qa_messages"].append({"role": "assistant", "result": result})
             st.rerun()
 

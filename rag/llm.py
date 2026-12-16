@@ -15,7 +15,7 @@
 from __future__ import annotations
 
 import time
-from typing import Any, Optional, Sequence
+from typing import Any, Callable, Optional, Sequence
 
 from rag.env import get_env
 
@@ -87,6 +87,7 @@ class DeepSeekClient:
         temperature: float = 0.2,
         max_tokens: Optional[int] = None,
         response_format: Optional[dict] = None,
+        on_delta: Callable[[str], None] | None = None,
     ) -> dict:
         """发送一轮对话消息，返回 {content, model, prompt_tokens, completion_tokens, latency_ms}。
 
@@ -105,26 +106,57 @@ class DeepSeekClient:
             kwargs["max_tokens"] = int(max_tokens)
         if response_format is not None:
             kwargs["response_format"] = response_format
+        if on_delta is not None:
+            kwargs.update(stream=True, stream_options={"include_usage": True})
 
         client = self._get_client()
         started = time.time()
-        last_error = ""
         for attempt in range(self.max_retries + 1):
+            fragments: list[str] = []
+            model = self.model
+            usage = None
+            stream_error = ""
             try:
                 response = client.chat.completions.create(**kwargs)
-                content = response.choices[0].message.content or ""
-                usage = getattr(response, "usage", None)
-                return {
-                    "content": content,
-                    "model": str(getattr(response, "model", self.model) or self.model),
-                    "prompt_tokens": int(getattr(usage, "prompt_tokens", 0) or 0) if usage else 0,
-                    "completion_tokens": int(getattr(usage, "completion_tokens", 0) or 0) if usage else 0,
-                    "latency_ms": int((time.time() - started) * 1000),
-                }
+                if on_delta is None:
+                    fragments.append(response.choices[0].message.content or "")
+                    model = getattr(response, "model", None) or model
+                    usage = getattr(response, "usage", None)
+                else:
+                    finished = False
+                    try:
+                        for chunk in response:
+                            usage = getattr(chunk, "usage", None) or usage
+                            model = getattr(chunk, "model", None) or model
+                            if not chunk.choices:  # 末尾可能只有用量信息
+                                continue
+                            choice = chunk.choices[0]
+                            delta = getattr(choice.delta, "content", None)
+                            if delta:
+                                fragments.append(delta)
+                                on_delta(delta)
+                            finished = finished or getattr(choice, "finish_reason", None) == "stop"
+                    finally:
+                        if callable(getattr(response, "close", None)):
+                            response.close()
+                    if not finished or not fragments:
+                        raise LLMError("模型未返回完整回答")
             except Exception as exc:  # 网络/超时/服务端错误统一重试，最终抛出可读错误
-                last_error = f"{type(exc).__name__}: {exc}"
-                if attempt < self.max_retries:
+                if fragments and on_delta is not None:
+                    # 已经送到页面的内容不能重放。保留部分答案，并将中断提示一起记入日志。
+                    stream_error = "回答生成中断，以上内容不完整，请重试。"
+                    fragments.append(f"\n\n⚠️ {stream_error}")
+                elif attempt < self.max_retries:
                     time.sleep(2 ** (attempt + 1))
                     continue
-                raise LLMError(f"调用 DeepSeek 失败（重试 {self.max_retries} 次后）：{last_error}") from exc
-        raise LLMError(f"调用 DeepSeek 失败：{last_error}")
+                else:
+                    last_error = f"{type(exc).__name__}: {exc}"
+                    raise LLMError(f"调用 DeepSeek 失败（重试 {self.max_retries} 次后）：{last_error}") from exc
+            return {
+                "content": "".join(fragments),
+                "model": str(model),
+                "prompt_tokens": int(getattr(usage, "prompt_tokens", 0) or 0),
+                "completion_tokens": int(getattr(usage, "completion_tokens", 0) or 0),
+                "latency_ms": int((time.time() - started) * 1000),
+                "stream_error": stream_error,
+            }
