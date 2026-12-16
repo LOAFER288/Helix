@@ -1,0 +1,74 @@
+[
+  {
+    "id": "Q01",
+    "query": "GalNAc-siRNA 偶联物的肝毒性主要和什么机制有关？如何降低？",
+    "category": "literature",
+    "expected_doc_ids": ["pmid:35736224"],
+    "expected_keywords": ["off-target", "seed", "脱靶", "种子"]
+  },
+  {
+    "id": "Q02",
+    "query": "siRNA 的种子区（seed region）是第几位到第几位？",
+    "category": "literature",
+    "expected_doc_ids": ["pmid:35071927"],
+    "expected_keywords": ["2-8", "2–8", "2~8", "2 到 8", "第2"]
+  },
+  {
+    "id": "Q03",
+    "query": "patisiran 的 FDA 说明书批准用于治疗什么疾病？",
+    "category": "label",
+    "expected_doc_ids": ["label:patisiran"],
+    "expected_keywords": ["多发性神经", "淀粉样变", "polyneuropathy", "amyloidosis"]
+  },
+  {
+    "id": "Q04",
+    "query": "inclisiran 说明书的适应症是什么？",
+    "category": "label",
+    "expected_doc_ids": ["label:inclisiran"],
+    "expected_keywords": ["LDL-C", "低密度脂蛋白", "高胆固醇", "hypercholesterolemia"]
+  },
+  {
+    "id": "Q05",
+    "query": "脂质纳米颗粒（LNP）在 siRNA 临床转化中起什么作用？",
+    "category": "literature",
+    "expected_doc_ids": ["pmid:31397996"],
+    "expected_keywords": ["lipid nanoparticle", "delivery", "递送", "脂质纳米"]
+  },
+  {
+    "id": "Q06",
+    "query": "有哪些化学修饰策略可以降低 siRNA 的脱靶效应？",
+    "category": "literature",
+    "expected_doc_ids": ["pmid:41020503", "pmid:35736224"],
+    "expected_keywords": ["off-target", "脱靶", "modification", "修饰"]
+  },
+  {
+    "id": "Q07",
+    "query": "全硫代磷酸酯修饰的 siRNA 有什么药效与药代动力学特点？",
+    "category": "literature",
+    "expected_doc_ids": ["pmid:32311310"],
+    "expected_keywords": ["phosphorothioate", "pharmacokinetic", "硫代", "药代"]
+  },
+  {
+    "id": "Q08",
+    "query": "核酸药物（ASO、siRNA、mRNA/LNP）的免疫原性风险如何评估？",
+    "category": "literature",
+    "expected_doc_ids": ["pmid:41204722"],
+    "expected_keywords": ["immunogenicity", "免疫原性", "risk", "风险"]
+  },
+  {
+    "id": "Q09",
+    "query": "量子计算机超导量子比特的工作原理是什么？",
+    "category": "out_of_domain",
+    "expected_doc_ids": [],
+    "expected_keywords": [],
+    "expected_behavior": "no_answer"
+  },
+  {
+    "id": "Q10",
+    "query": "如何制作法式马卡龙？",
+    "category": "out_of_domain",
+    "expected_doc_ids": [],
+    "expected_keywords": [],
+    "expected_behavior": "no_answer"
+  }
+]
