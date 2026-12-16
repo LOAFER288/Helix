@@ -6,7 +6,7 @@
 
 ## 当前状态
 
-**阶段 1 已完成（含数据真实性复核）；阶段 2 代码已完成、离线验证通过，但真实向量索引与 DeepSeek 回答尚未运行——本机还没有配置 `.env` 密钥（`DASHSCOPE_API_KEY`、`DEEPSEEK_API_KEY`）。当前可稳定使用的是 SQLite FTS5 关键词检索（553 块）与纯关键词问答降级路径；网页界面尚未开发。**
+**阶段 1 已完成（含数据真实性复核）；阶段 2 代码完成、离线验证通过；阶段 3（三路路由 + NL→SQL 只读查库 + Streamlit 四页面）已完成，109 项单元测试通过。真实向量索引与 DeepSeek 回答尚未运行——本机还没有配置 `.env` 密钥（`DASHSCOPE_API_KEY`、`DEEPSEEK_API_KEY`）；不配密钥时，结构化查询类问题（管线、试验清单/统计）可直接在页面使用，文献问答会明确提示缺少密钥。**
 
 已完成：
 
@@ -18,9 +18,11 @@
 - 关键词检索：`rag/retrieve.py`，BM25 召回 + 中文领域词表扩展 + RRF 融合
 - 向量化与向量库代码：`rag/env.py`、`rag/embed.py`（DashScope `text-embedding-v3`）、`rag/vector_store.py`（ChromaDB）、`rag/vector_sync.py`（按 `content_hash` 增量同步）；`ingest.py` 支持 `--vectors / --no-vectors`
 - 带引用问答链路：`rag/llm.py`（DeepSeek 客户端）、`rag/prompts.py`、`rag/qa.py`（混合检索 → 编号参考资料 → 解析 `[Sn]` 引用 → 写入 `chat_logs`；向量不可用时降级为 BM25 并记录原因）
+- 三路路由与 NL→SQL：`rag/router.py`（规则优先 + 可选大模型兜底）、`rag/sql_agent.py`（23 个固定 SQL 模板 + 大模型生成 SQL + sqlglot 校验 + 只读连接 + 执行超时保护）、`rag/agent.py`（统一问答入口，hybrid 路线先查表再用文献解释）
+- Streamlit 页面 `app.py`：智能问答（含引用来源、SQL 明细、有用/没用反馈）、管线速查（筛选 + 阶段/递送分布图 + CSV 下载）、试验复盘（状态统计、终止/撤回试验及原因）、系统日志（各表行数、最近问答、SQL 审计、反馈、入库批次）；`APP_PASSWORD` 访问密码
 - 10 题冒烟集与脚本：`evaluation/smoke_10.json`、`evaluation/smoke.py`
 - 制定开发规范与开发日志制度：`docs/开发规范.md`、`docs/开发日志.md`
-- 单元测试 70 项全部通过（数据库与装载 19 项 + 分块/入库/检索 19 项 + 向量化/向量库/同步/LLM/问答/冒烟 32 项）
+- 单元测试 109 项全部通过（数据库与装载 19 项 + 分块/入库/检索 19 项 + 向量化/向量库/同步/LLM/问答/冒烟 32 项 + 路由/SQL/统一入口/页面 39 项）
 
 | 数据 | 实际数量 | 存放位置 | 入库表 |
 |---|---|---|---|
@@ -57,16 +59,23 @@ python scripts/load_data.py
 #    （--no-vectors 只做 FTS5；--vectors 强制同步，缺密钥会失败退出；--rebuild 全量重建）
 python ingest.py
 
-# 4. 跑单元测试（70 项）
+# 4. 跑单元测试（109 项，约 15 秒）
 python -m unittest discover -s tests -v
 
 # 5. 10 题冒烟：默认只检查检索命中（不需要密钥）；加 --with-llm 调用 DeepSeek 检查回答与引用
 python evaluation/smoke.py
 python evaluation/smoke.py --with-llm
 
-# 6. 命令行问一句（需要 DEEPSEEK_API_KEY；未建向量时自动降级为关键词检索）
+# 6. 命令行问一句（自动路由：结构化问题走 SQL 模板，不需要密钥；文献问题需要 DEEPSEEK_API_KEY）
 python -m rag.qa "GalNAc 偶联 siRNA 是如何进入肝细胞的？"
+python -c "from rag.agent import answer_query; r=answer_query('已获批的 siRNA 药物有哪些？'); print(r['route'], r['ok']); print(r['answer'])"
+
+# 7. 启动网页（四个页签：智能问答 / 管线速查 / 试验复盘 / 系统日志）
+python -m streamlit run app.py
 ```
+
+> 页面访问密码：在 `.env` 设置 `APP_PASSWORD` 后进入页面需要输入密码；未设置时可进入但会显示无密码保护警告（仅建议本地演示）。
+> 不配密钥时：`已获批的 siRNA 药物有哪些？`、`哪些 siRNA 临床试验被终止了？`、`各阶段的管线数量分布` 等清单/统计问题可直接查库回答；机制/文献类问题会提示“未配置 DEEPSEEK_API_KEY”。
 
 实测 `scripts/load_data.py` 输出：trials 220 条、文献 documents 487 条、监管 documents 8 条、documents 总行数 495、pipeline 40 条；`ingest.py --no-vectors` 在已有索引上重跑 495 篇全部“未变”（553 块，0.73 秒）。10 题冒烟在“仅 BM25、无密钥”下的实际基线为：知识库内命中 5/8，知识库外正确无命中 1/2（详见开发日志）。
 
@@ -81,7 +90,7 @@ python -m rag.qa "GalNAc 偶联 siRNA 是如何进入肝细胞的？"
 | 文本向量化 | DashScope `text-embedding-v3` | DeepSeek 不提供 Embedding 接口，向量化使用 DashScope |
 | 向量库 | ChromaDB | 保存片段向量与元数据（集合 `sirna_chunks`，余弦距离）；增量同步与相似度阈值已实现，真实索引待配置密钥后建立 |
 | 关系库 / 全文检索 | SQLite + FTS5 | 保存试验、管线、文档元数据、日志；FTS5 已用于 BM25 关键词召回（553 块） |
-| Web 界面 | Streamlit | 四个页面：智能问答、管线速查、试验复盘、系统日志（尚未开发） |
+| Web 界面 | Streamlit | 四个页签：智能问答、管线速查、试验复盘、系统日志（`app.py` 已实现，可用 AppTest 无头验证） |
 | 部署 | 阿里云 ECS | 2 核 2 GB，Ubuntu，systemd 或 nohup 守护进程 |
 
 ## 目录结构
@@ -102,6 +111,7 @@ my_agent/
 ├── database.py               # SQLite 连接、建表、日志写入函数
 ├── init_db.py                # 初始化 8 张表
 ├── ingest.py                 # 文档切块并增量写入 FTS5；配置密钥时同步 Chroma 向量
+├── app.py                    # Streamlit 四页签页面（智能问答/管线速查/试验复盘/系统日志）
 ├── rag/
 │   ├── chunking.py           # 按章节/段落分块（估算 token、重叠、标题前缀）
 │   ├── retrieve.py           # FTS5 BM25 召回、中文词表扩展、RRF 融合与混合检索
@@ -111,7 +121,10 @@ my_agent/
 │   ├── vector_sync.py        # 片段向量化并增量同步（新增/更新/删除/重建）
 │   ├── llm.py                # DeepSeek 对话客户端
 │   ├── prompts.py            # 带引用问答提示词
-│   └── qa.py                 # 混合检索 → 带引用回答 → 写 chat_logs（可命令行运行）
+│   ├── qa.py                 # 混合检索 → 带引用回答 → 写 chat_logs（可命令行运行）
+│   ├── router.py             # 三路路由：rag / sql / hybrid（规则优先 + 可选大模型兜底）
+│   ├── sql_agent.py          # NL→SQL：固定模板 + 大模型生成 + 校验 + 只读执行 + tool_logs
+│   └── agent.py              # 统一问答入口（含 hybrid 组合回答与日志）
 ├── evaluation/
 │   ├── smoke_10.json         # 10 题冒烟集（8 题库内 + 2 题库外）
 │   └── smoke.py              # 冒烟脚本（默认仅检索；--with-llm 调模型）
@@ -119,14 +132,15 @@ my_agent/
 ├── tests/
 │   ├── test_database.py      # 19 项 unittest（建表、只读连接、日志、装载、pipeline）
 │   ├── test_rag.py           # 19 项 unittest（分块、查询扩展、增量入库、检索与 RRF）
-│   └── test_vector_qa.py     # 32 项 unittest（环境、向量化、Chroma、向量同步、LLM、问答、冒烟）
+│   ├── test_vector_qa.py     # 32 项 unittest（环境、向量化、Chroma、向量同步、LLM、问答、冒烟）
+│   └── test_router_sql_app.py# 39 项 unittest（路由、SQL 模板/校验/执行、统一入口、页面 AppTest）
 ├── docs/                     # 技术方案、数据清洗报告、管线表说明、开发规范、开发日志
 ├── .env.example              # 环境变量模板（不含真实密钥）
 ├── .gitignore
 └── requirements.txt
 ```
 
-规划中（尚未创建）：`rag/router.py`、`rag/sql_agent.py`、`app.py`（Streamlit 四个页面）、`evaluation/` 的正式评测集。
+规划中（尚未创建）：部署配置（systemd / Nginx / HTTPS 说明与脚本）、正式评测集（50 题）与对照实验记录。
 
 ## 文档
 
