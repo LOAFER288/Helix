@@ -7,7 +7,7 @@
    知识库外的问题（out_of_domain）期望返回空命中；不需要任何密钥，可随时运行：
        python evaluation/smoke.py
 2. `--with-llm`：额外调用 DeepSeek 生成回答，检查关键词是否出现在回答中、
-   是否出现不存在的引用编号、知识库外问题是否明确拒答（回答包含“没有足够依据”
+   是否引用了指定来源、是否出现不存在的引用编号、知识库外问题是否明确拒答（回答包含“没有足够依据”
    或“没有检索到”）。需要 .env 中配置 DEEPSEEK_API_KEY：
        python evaluation/smoke.py --with-llm
 
@@ -105,7 +105,10 @@ def run_smoke(
             else:
                 rank = next((pos for pos, doc_id in enumerate(hit_ids, start=1) if doc_id in expected_docs), None)
                 retrieval_ok = rank is not None
-                passed = retrieval_ok and _keyword_hit(answer, keywords) and not result["invalid_citations"]
+                cited_ids = {hit_ids[n - 1] for n in result["citations"] if 1 <= n <= len(hit_ids)}
+                row["expected_source_cited"] = bool(cited_ids.intersection(expected_docs))
+                passed = (retrieval_ok and row["expected_source_cited"] and _keyword_hit(answer, keywords)
+                          and not result["invalid_citations"])
             row.update(
                 {
                     "mode": result["retrieval"]["mode"],

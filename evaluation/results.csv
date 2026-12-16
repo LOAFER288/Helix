@@ -1,0 +1,51 @@
+﻿id,query,expected_route,actual_route,route_ok,column,expected_values,actual_values,sql_ok,error,expected_docs,bm25_top5,hit,passed
+E01,GalNAc-siRNA 偶联物的肝毒性主要和什么机制有关？如何降低？,rag,rag,True,,,,,,pmid:35736224,pmid:34235295 pmid:34413198 pmid:31529782 pmid:35736224 pmid:29735980,True,True
+E02,siRNA 的种子区（seed region）是第几位到第几位？,rag,rag,True,,,,,,pmid:35071927,pmid:35071927 pmid:35736224 pmid:30912917 pmid:41020503 pmid:34883207,True,True
+E03,patisiran 的 FDA 说明书批准用于治疗什么疾病？,rag,rag,True,,,,,,label:patisiran,pmid:31034960 pmid:38719476 label:patisiran pmid:40730278 pmid:33928570,True,True
+E04,inclisiran 说明书的适应症是什么？,rag,rag,True,,,,,,label:inclisiran,label:inclisiran label:inclisiran label:fitusiran label:givosiran label:patisiran,True,True
+E05,脂质纳米颗粒（LNP）在 siRNA 临床转化中起什么作用？,rag,rag,True,,,,,,pmid:31397996,pmid:39067162 pmid:41338505 pmid:34286581 pmid:37150326 pmid:35787388,False,False
+E06,有哪些化学修饰策略可以降低 siRNA 的脱靶效应？,rag,rag,True,,,,,,pmid:41020503 pmid:35736224,pmid:38954918 pmid:36618268 pmid:32717920 pmid:35071927 pmid:35964844,False,False
+E07,全硫代磷酸酯修饰的 siRNA 有什么药效与药代动力学特点？,rag,rag,True,,,,,,pmid:32311310,pmid:32202961 pmid:41126696 pmid:32181563 pmid:32311310 pmid:34721051,True,True
+E08,核酸药物（ASO、siRNA、mRNA/LNP）的免疫原性风险如何评估？,rag,rag,True,,,,,,pmid:41204722,pmid:30785039 pmid:41204722 pmid:40919729 pmid:33924589 pmid:38315853,True,True
+E09,Givosiran 的 GIVLAARI 说明书涉及哪类卟啉病？,rag,rag,True,,,,,,label:givosiran,label:givosiran pmid:33871817 pmid:32034693 pmid:33594389 label:givosiran,True,True
+E10,OXLUMO 即 Lumasiran 的说明书提到哪些草酸盐指标？,rag,rag,True,,,,,,label:lumasiran,label:lumasiran label:lumasiran label:lumasiran label:lumasiran label:lumasiran,True,True
+E11,Nedosiran 说明书中 RIVFLOZA 的研究人群是什么？,rag,rag,True,,,,,,label:nedosiran,label:nedosiran label:nedosiran label:nedosiran label:nedosiran label:nedosiran,True,True
+E12,Fitusiran 的 QFITLIA 说明书如何描述出血预防？,rag,rag,True,,,,,,label:fitusiran,label:fitusiran label:fitusiran label:fitusiran label:fitusiran label:fitusiran,True,True
+E13,Plozasiran 说明书中的 REDEMPLO 与 triglycerides 有何关系？,rag,rag,True,,,,,,label:plozasiran,label:plozasiran pmid:41787196 label:plozasiran label:plozasiran label:plozasiran,True,True
+E14,Vutrisiran 的 AMVUTTRA 说明书涉及哪些疾病？,rag,rag,True,,,,,,label:vutrisiran,label:vutrisiran label:vutrisiran label:vutrisiran label:vutrisiran label:vutrisiran,True,True
+E15,肝功能受损人群的 inclisiran 药代研究关注什么？,rag,rag,True,,,,,,pmid:35168913,pmid:35168913 pmid:37775462 pmid:39640378 pmid:33620677 pmid:39076203,True,True
+E16,关于 olpasiran 的 OCEAN(a)-DOSE 延长期研究关注什么？,rag,rag,True,,,,,,pmid:39168564,pmid:39168564 pmid:41879443 pmid:35027752 pmid:36345866 pmid:41351386,True,True
+E17,Zerlasiran 与 Lipoprotein(a) 的随机研究采用了什么设计？,rag,rag,True,,,,,,pmid:39556769,pmid:39556769 pmid:39556769 pmid:41351386 pmid:30535404 pmid:37125593,True,True
+E18,急性肝卟啉病中的 givosiran 有哪些综述证据？,rag,rag,True,,,,,,pmid:33871817,pmid:33871817 pmid:33769375 pmid:35531651 pmid:32034693 pmid:33594389,True,True
+E19,ANGPTL3 与 Apolipoprotein C-III 作为降脂靶标有何研究依据？,rag,rag,True,,,,,,pmid:33694000,pmid:33694000 label:plozasiran pmid:34146170 pmid:41787196 pmid:38320508,True,True
+E20,关于 patisiran 与 familial amyloid polyneuropathy 的文献讨论什么？,rag,rag,True,,,,,,pmid:31131842,pmid:31131842 pmid:37288260 pmid:35482908 label:patisiran pmid:33155274,True,True
+E21,管线一共有多少条？,sql,sql,True,管线总数,[40],[40],True,,,,,True
+E22,临床试验总共有多少项？,sql,sql,True,试验总数,[220],[220],True,,,,,True
+E23,已获批的 PCSK9 靶向药物有哪些？,sql,sql,True,drug_name,"[""Inclisiran""]","[""Inclisiran""]",True,,,,,True
+E24,已获批的 TTR 靶向管线有哪些？,sql,sql,True,drug_name,"[""Patisiran"", ""Vutrisiran""]","[""Patisiran"", ""Vutrisiran""]",True,,,,,True
+E25,列出三期的在研 LPA 管线。,sql,sql,True,drug_name,"[""Olpasiran"", ""Lepodisiran""]","[""Lepodisiran"", ""Olpasiran""]",True,,,,,True
+E26,在研管线共多少条？,sql,sql,True,管线数量,[18],[18],True,,,,,True
+E27,终止的管线有几条？,sql,sql,True,管线数量,[6],[6],True,,,,,True
+E28,最高阶段为三期的管线有多少条？,sql,sql,True,管线数量,[11],[11],True,,,,,True
+E29,已完成的三期临床试验有哪些？,sql,sql,True,nct_id,"[""NCT03108664"", ""NCT03397121"", ""NCT03399370"", ""NCT03400800"", ""NCT03681184"", ""NCT03814187"", ""NCT03851705"", ""NCT03905694"", ""NCT04152200"", ""NCT04652726"", ""NCT04659863"", ""NCT04819269"", ""NCT05310422"", ""NCT05783206"", ""NCT05888103""]","[""NCT03108664"", ""NCT03397121"", ""NCT03399370"", ""NCT03400800"", ""NCT03681184"", ""NCT03814187"", ""NCT03851705"", ""NCT03905694"", ""NCT04152200"", ""NCT04652726"", ""NCT04659863"", ""NCT04819269"", ""NCT05310422"", ""NCT05783206"", ""NCT05888103""]",True,,,,,True
+E30,已完成的三期临床试验有多少项？,sql,sql,True,试验数量,[15],[15],True,,,,,True
+E31,已终止的临床试验有多少项？,sql,sql,True,试验数量,[15],[15],True,,,,,True
+E32,哪些临床试验被撤回了？,sql,sql,True,nct_id,"[""NCT00557791"", ""NCT00581152"", ""NCT02866916"", ""NCT02948855"", ""NCT04176653"", ""NCT04995536"", ""NCT05196373""]","[""NCT00557791"", ""NCT00581152"", ""NCT02866916"", ""NCT02948855"", ""NCT04176653"", ""NCT04995536"", ""NCT05196373""]",True,,,,,True
+E33,终止或撤回的临床试验有几项？,sql,sql,True,试验数量,[22],[22],True,,,,,True
+E34,试验 NCT03399370 的状态是什么？,sql,sql,True,status,"[""COMPLETED""]","[""COMPLETED""]",True,,,,,True
+E35,靶向 HBV 的二期已终止管线有哪些？,sql,sql,True,drug_name,"[""ARC-520""]","[""ARC-520""]",True,,,,,True
+E36,查一下 Inclisiran 的管线靶点，并解释它与 PCSK9 的关系。,hybrid,hybrid,True,target_gene,"[""PCSK9""]","[""PCSK9""]",True,,pmid:31782112 label:inclisiran,pmid:31782112 pmid:37775462 pmid:39640378 pmid:34199468 pmid:34061126,True,True
+E37,Patisiran 的管线中记录了哪种递送系统？请附文献证据。,hybrid,hybrid,True,delivery_system,"[""Lipid nanoparticle (LNP)""]","[""Lipid nanoparticle (LNP)""]",True,,label:patisiran pmid:31131842,pmid:33928570 pmid:31397996 label:patisiran pmid:32561705 pmid:31397996,True,True
+E38,Givosiran 的管线靶点是什么？解释其与急性肝卟啉病的关系。,hybrid,hybrid,True,target_gene,"[""ALAS1""]","[""ALAS1""]",True,,label:givosiran pmid:33871817,pmid:33871817 pmid:32034693 pmid:33594389 pmid:33769375 label:givosiran,True,True
+E39,Lumasiran 获批年份是哪年？请补充首次获批的文献证据。,hybrid,hybrid,True,approved_year,[2020],[2020],True,,pmid:33405070,pmid:33405070 label:lumasiran pmid:38719476 label:lumasiran pmid:38954918,True,True
+E40,Vutrisiran 的管线靶点是什么？请补充其适应症的文献证据。,hybrid,hybrid,True,target_gene,"[""TTR""]","[""TTR""]",True,,label:vutrisiran,label:vutrisiran label:givosiran label:patisiran label:plozasiran label:lumasiran,True,True
+E41,Nedosiran 的管线靶点是什么？请解释其对应的疾病。,hybrid,hybrid,True,target_gene,"[""LDHA""]","[""LDHA""]",True,,label:nedosiran,label:nedosiran pmid:38060091 pmid:38719476 label:nedosiran label:nedosiran,True,True
+E42,Fitusiran 的管线由哪家公司开发？请解释该药的用途。,hybrid,hybrid,True,company,"[""Sanofi""]","[""Sanofi""]",True,,label:fitusiran,label:fitusiran pmid:39642315 pmid:33587824 pmid:32311310 label:fitusiran,True,True
+E43,Plozasiran 的管线靶点是什么？请解释它与甘油三酯的关系。,hybrid,hybrid,True,target_gene,"[""APOC3""]","[""APOC3""]",True,,label:plozasiran,label:plozasiran pmid:40470916 pmid:41787196 label:plozasiran label:plozasiran,True,True
+E44,Olpasiran 在管线中的最高阶段是什么？请补充 OCEAN(a)-DOSE 文献证据。,hybrid,hybrid,True,highest_phase,"[""Phase 3""]","[""Phase 3""]",True,,pmid:39168564,pmid:39168564 pmid:41879443 pmid:35027752 pmid:36345866 pmid:41351386,True,True
+E45,Zerlasiran 管线的靶点是什么？请概述其随机研究证据。,hybrid,hybrid,True,target_gene,"[""LPA""]","[""LPA""]",True,,pmid:39556769,pmid:39556769 pmid:39556769 pmid:41351386 pmid:35071927 pmid:40541192,True,True
+E46,靶向 ANGPTL3 的管线有哪些？请解释该靶点的研究依据。,hybrid,hybrid,True,drug_name,"[""Solbinsiran (LY3561774)"", ""Zodasiran (ARO-ANG3)""]","[""Solbinsiran (LY3561774)"", ""Zodasiran (ARO-ANG3)""]",True,,pmid:33694000,pmid:33443084 pmid:33694000 pmid:40257687 pmid:37642858 pmid:40179932,True,True
+E47,已获批的 LNP 管线有哪些？请补充脂质纳米颗粒的递送文献。,hybrid,hybrid,True,drug_name,"[""Patisiran""]","[""Patisiran""]",True,,pmid:31397996 label:patisiran,pmid:31546908 pmid:40633772 pmid:39179112 pmid:31300730 pmid:33358975,False,False
+E48,查询靶向 HAO1 的管线，并解释相应药物的用途。,hybrid,hybrid,True,drug_name,"[""Lumasiran""]","[""Lumasiran""]",True,,label:lumasiran pmid:33405070,label:lumasiran label:lumasiran pmid:33405070 pmid:33954091 pmid:39309508,True,True
+E49,已获批的 GalNAc 管线有多少条？请解释这种递送技术的风险。,hybrid,hybrid,True,管线数量,[7],[7],True,,pmid:35736224,pmid:33928570 pmid:33620677 pmid:33928572 pmid:34154993 pmid:34091052,False,False
+E50,LPA 靶向的在研管线有几条？请补充 lipoprotein(a) 相关研究证据。,hybrid,hybrid,True,管线数量,[2],[2],True,,pmid:39168564 pmid:35027752 pmid:39556769,pmid:42099476 pmid:36345866 pmid:35027752 pmid:35695619 pmid:34196811,True,True

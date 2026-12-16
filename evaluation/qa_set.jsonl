@@ -1,0 +1,50 @@
+{"id":"E01","route":"rag","query":"GalNAc-siRNA 偶联物的肝毒性主要和什么机制有关？如何降低？","expected_doc_ids":["pmid:35736224"]}
+{"id":"E02","route":"rag","query":"siRNA 的种子区（seed region）是第几位到第几位？","expected_doc_ids":["pmid:35071927"]}
+{"id":"E03","route":"rag","query":"patisiran 的 FDA 说明书批准用于治疗什么疾病？","expected_doc_ids":["label:patisiran"]}
+{"id":"E04","route":"rag","query":"inclisiran 说明书的适应症是什么？","expected_doc_ids":["label:inclisiran"]}
+{"id":"E05","route":"rag","query":"脂质纳米颗粒（LNP）在 siRNA 临床转化中起什么作用？","expected_doc_ids":["pmid:31397996"]}
+{"id":"E06","route":"rag","query":"有哪些化学修饰策略可以降低 siRNA 的脱靶效应？","expected_doc_ids":["pmid:41020503","pmid:35736224"]}
+{"id":"E07","route":"rag","query":"全硫代磷酸酯修饰的 siRNA 有什么药效与药代动力学特点？","expected_doc_ids":["pmid:32311310"]}
+{"id":"E08","route":"rag","query":"核酸药物（ASO、siRNA、mRNA/LNP）的免疫原性风险如何评估？","expected_doc_ids":["pmid:41204722"]}
+{"id":"E09","route":"rag","query":"Givosiran 的 GIVLAARI 说明书涉及哪类卟啉病？","expected_doc_ids":["label:givosiran"]}
+{"id":"E10","route":"rag","query":"OXLUMO 即 Lumasiran 的说明书提到哪些草酸盐指标？","expected_doc_ids":["label:lumasiran"]}
+{"id":"E11","route":"rag","query":"Nedosiran 说明书中 RIVFLOZA 的研究人群是什么？","expected_doc_ids":["label:nedosiran"]}
+{"id":"E12","route":"rag","query":"Fitusiran 的 QFITLIA 说明书如何描述出血预防？","expected_doc_ids":["label:fitusiran"]}
+{"id":"E13","route":"rag","query":"Plozasiran 说明书中的 REDEMPLO 与 triglycerides 有何关系？","expected_doc_ids":["label:plozasiran"]}
+{"id":"E14","route":"rag","query":"Vutrisiran 的 AMVUTTRA 说明书涉及哪些疾病？","expected_doc_ids":["label:vutrisiran"]}
+{"id":"E15","route":"rag","query":"肝功能受损人群的 inclisiran 药代研究关注什么？","expected_doc_ids":["pmid:35168913"]}
+{"id":"E16","route":"rag","query":"关于 olpasiran 的 OCEAN(a)-DOSE 延长期研究关注什么？","expected_doc_ids":["pmid:39168564"]}
+{"id":"E17","route":"rag","query":"Zerlasiran 与 Lipoprotein(a) 的随机研究采用了什么设计？","expected_doc_ids":["pmid:39556769"]}
+{"id":"E18","route":"rag","query":"急性肝卟啉病中的 givosiran 有哪些综述证据？","expected_doc_ids":["pmid:33871817"]}
+{"id":"E19","route":"rag","query":"ANGPTL3 与 Apolipoprotein C-III 作为降脂靶标有何研究依据？","expected_doc_ids":["pmid:33694000"]}
+{"id":"E20","route":"rag","query":"关于 patisiran 与 familial amyloid polyneuropathy 的文献讨论什么？","expected_doc_ids":["pmid:31131842"]}
+{"id":"E21","route":"sql","query":"管线一共有多少条？","column":"管线总数","expected":[40]}
+{"id":"E22","route":"sql","query":"临床试验总共有多少项？","column":"试验总数","expected":[220]}
+{"id":"E23","route":"sql","query":"已获批的 PCSK9 靶向药物有哪些？","column":"drug_name","expected":["Inclisiran"]}
+{"id":"E24","route":"sql","query":"已获批的 TTR 靶向管线有哪些？","column":"drug_name","expected":["Patisiran","Vutrisiran"]}
+{"id":"E25","route":"sql","query":"列出三期的在研 LPA 管线。","column":"drug_name","expected":["Olpasiran","Lepodisiran"]}
+{"id":"E26","route":"sql","query":"在研管线共多少条？","column":"管线数量","expected":[18]}
+{"id":"E27","route":"sql","query":"终止的管线有几条？","column":"管线数量","expected":[6]}
+{"id":"E28","route":"sql","query":"最高阶段为三期的管线有多少条？","column":"管线数量","expected":[11]}
+{"id":"E29","route":"sql","query":"已完成的三期临床试验有哪些？","column":"nct_id","expected":["NCT03108664","NCT03397121","NCT03399370","NCT03400800","NCT03681184","NCT03814187","NCT03851705","NCT03905694","NCT04152200","NCT04652726","NCT04659863","NCT04819269","NCT05310422","NCT05783206","NCT05888103"]}
+{"id":"E30","route":"sql","query":"已完成的三期临床试验有多少项？","column":"试验数量","expected":[15]}
+{"id":"E31","route":"sql","query":"已终止的临床试验有多少项？","column":"试验数量","expected":[15]}
+{"id":"E32","route":"sql","query":"哪些临床试验被撤回了？","column":"nct_id","expected":["NCT00557791","NCT00581152","NCT02866916","NCT02948855","NCT04176653","NCT04995536","NCT05196373"]}
+{"id":"E33","route":"sql","query":"终止或撤回的临床试验有几项？","column":"试验数量","expected":[22]}
+{"id":"E34","route":"sql","query":"试验 NCT03399370 的状态是什么？","column":"status","expected":["COMPLETED"]}
+{"id":"E35","route":"sql","query":"靶向 HBV 的二期已终止管线有哪些？","column":"drug_name","expected":["ARC-520"]}
+{"id":"E36","route":"hybrid","query":"查一下 Inclisiran 的管线靶点，并解释它与 PCSK9 的关系。","column":"target_gene","expected":["PCSK9"],"expected_doc_ids":["pmid:31782112","label:inclisiran"]}
+{"id":"E37","route":"hybrid","query":"Patisiran 的管线中记录了哪种递送系统？请附文献证据。","column":"delivery_system","expected":["Lipid nanoparticle (LNP)"],"expected_doc_ids":["label:patisiran","pmid:31131842"]}
+{"id":"E38","route":"hybrid","query":"Givosiran 的管线靶点是什么？解释其与急性肝卟啉病的关系。","column":"target_gene","expected":["ALAS1"],"expected_doc_ids":["label:givosiran","pmid:33871817"]}
+{"id":"E39","route":"hybrid","query":"Lumasiran 获批年份是哪年？请补充首次获批的文献证据。","column":"approved_year","expected":[2020],"expected_doc_ids":["pmid:33405070"]}
+{"id":"E40","route":"hybrid","query":"Vutrisiran 的管线靶点是什么？请补充其适应症的文献证据。","column":"target_gene","expected":["TTR"],"expected_doc_ids":["label:vutrisiran"]}
+{"id":"E41","route":"hybrid","query":"Nedosiran 的管线靶点是什么？请解释其对应的疾病。","column":"target_gene","expected":["LDHA"],"expected_doc_ids":["label:nedosiran"]}
+{"id":"E42","route":"hybrid","query":"Fitusiran 的管线由哪家公司开发？请解释该药的用途。","column":"company","expected":["Sanofi"],"expected_doc_ids":["label:fitusiran"]}
+{"id":"E43","route":"hybrid","query":"Plozasiran 的管线靶点是什么？请解释它与甘油三酯的关系。","column":"target_gene","expected":["APOC3"],"expected_doc_ids":["label:plozasiran"]}
+{"id":"E44","route":"hybrid","query":"Olpasiran 在管线中的最高阶段是什么？请补充 OCEAN(a)-DOSE 文献证据。","column":"highest_phase","expected":["Phase 3"],"expected_doc_ids":["pmid:39168564"]}
+{"id":"E45","route":"hybrid","query":"Zerlasiran 管线的靶点是什么？请概述其随机研究证据。","column":"target_gene","expected":["LPA"],"expected_doc_ids":["pmid:39556769"]}
+{"id":"E46","route":"hybrid","query":"靶向 ANGPTL3 的管线有哪些？请解释该靶点的研究依据。","column":"drug_name","expected":["Solbinsiran (LY3561774)","Zodasiran (ARO-ANG3)"],"expected_doc_ids":["pmid:33694000"]}
+{"id":"E47","route":"hybrid","query":"已获批的 LNP 管线有哪些？请补充脂质纳米颗粒的递送文献。","column":"drug_name","expected":["Patisiran"],"expected_doc_ids":["pmid:31397996","label:patisiran"]}
+{"id":"E48","route":"hybrid","query":"查询靶向 HAO1 的管线，并解释相应药物的用途。","column":"drug_name","expected":["Lumasiran"],"expected_doc_ids":["label:lumasiran","pmid:33405070"]}
+{"id":"E49","route":"hybrid","query":"已获批的 GalNAc 管线有多少条？请解释这种递送技术的风险。","column":"管线数量","expected":[7],"expected_doc_ids":["pmid:35736224"]}
+{"id":"E50","route":"hybrid","query":"LPA 靶向的在研管线有几条？请补充 lipoprotein(a) 相关研究证据。","column":"管线数量","expected":[2],"expected_doc_ids":["pmid:39168564","pmid:35027752","pmid:39556769"]}

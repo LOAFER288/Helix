@@ -73,7 +73,7 @@ DOMAIN_GLOSSARY: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
     (("体外",), ("in vitro",)),
     (("体内",), ("in vivo",)),
     (("综述",), ("review",)),
-    (("作用机制", "机制", "原理"), ("mechanism", "RNAi", "RISC")),
+    (("作用机制", "机制", "原理"), ("mechanism",)),
     (("内体逃逸",), ("endosomal escape",)),
     (("半衰期",), ("half-life",)),
     (("rna干扰", "rnai"), ("RNAi", "RNA interference")),
@@ -209,6 +209,9 @@ def expand_query(query: str) -> list[str]:
         for expansion in expansions:
             _add(expansion)
 
+    # 通用问法本身不能表明研究对象，更不能凭“原理”猜出 RNAi 等领域专有名词。
+    if terms == ["mechanism"]:
+        return []
     return terms[:MAX_QUERY_TERMS]
 
 

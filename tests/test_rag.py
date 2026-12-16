@@ -168,6 +168,12 @@ class QueryExpansionTests(unittest.TestCase):
         self.assertIn("2'-O-methyl", terms)
         self.assertIn("off-target", terms)
 
+    def test_generic_mechanism_is_not_a_domain_signal(self):
+        self.assertEqual(build_fts_query("量子计算机超导量子比特的工作原理是什么？"), "")
+        self.assertEqual(build_fts_query("它的作用机制"), "")
+        self.assertIn("mechanism", expand_query("siRNA 的工作原理"))
+        self.assertNotIn("RNAi", expand_query("光合作用原理"))
+
     def test_build_fts_query_quotes_terms(self):
         expr = build_fts_query("GalNAc 递送")
         self.assertEqual(expr, '"GalNAc" OR "N-acetylgalactosamine" OR "delivery" OR "deliver"')
