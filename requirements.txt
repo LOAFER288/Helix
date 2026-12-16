@@ -8,7 +8,7 @@ openai==3.69.1
 python-dotenv==1.2.4
 requests==2.34.2
 
-# 以下三项为阶段 3（NL→SQL 与 Streamlit 页面）准备，已安装但当前代码尚未导入
+# 组合查询、Streamlit 页面和图表
 sqlglot==30.40.0
 streamlit==1.68.0
 plotly==7.2.0

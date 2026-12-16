@@ -6,7 +6,28 @@
 
 ## 当前状态
 
-**阶段 1–3 已完成，且本机已配置真实密钥（`.env`，不入库）：Chroma 向量索引 553 条已用 DashScope `text-embedding-v3` 建成，混合检索与 DeepSeek 带引用问答已实测跑通。10 题冒烟：纯检索（混合召回）库内命中 8/8、库外 0/2（弱相关命中仍会返回，靠模型按提示拒答）；带大模型回答与拒答 10/10。111 项单元测试通过（测试已做密钥隔离，不会调用真实接口）。**
+**阶段 4 · v0.4.0**　支持组合筛选、连续追问和分段显示。普通用户使用 3 个页签，管理员另有系统日志。部署示例见 [ECS 说明](deploy/README.md)，尚未在云端实测。
+
+### 从旧版本升级
+
+1. 保留现有本地 `.env`。请把 `APP_PASSWORD` 改为自己设置的长随机密码。留空或使用 `change-me` 会阻止常规登录。要看全站日志，再设置一个不同的 `ADMIN_PASSWORD`，用它在同一登录框登录。修改后重启服务。
+2. 已经建过库的用户可直接用 `python -m streamlit run app.py` 启动，无需重新抓取数据或重建向量。建议先问“已完成的临床试验有哪些？”，再追问“其中三期的有多少项？”。按仓库快照，第二问应为 15 项（含联合分期）。点击“开始新对话”可清空会话上下文，管理员日志仍会保留。
+3. 只能在本机免密码演示时，可临时将 `ALLOW_LOCAL_DEMO=1`，同时显式使用 `python -m streamlit run app.py --server.address=127.0.0.1`，仅在没有有效访问密码时生效。勿用于公网或代理转发。
+4. 更新资料遇到读文件失败时，程序会保留旧搜索记录、暂停清理，并报告失败。修复后重跑入库。切勿用空的来源目录覆盖真实资料。
+
+### 离线验收
+
+运行 `python evaluation/eval.py --out evaluation/results.csv`。程序读取仓库数据，在临时库复核 50 题。题目和标准答案见 [题库](evaluation/qa_set.jsonl)，每一题的结果见 [明细](evaluation/results.csv)。查表题核对指定列的所有值，文献题检查前 5 个片段是否包含预期文档，混合题要两项都通过。所有题还要选对查询方式。
+
+| 检查项 | 结果 |
+|---|---|
+| 查询方式 | 50/50 |
+| 文献题检索 | 18/20 |
+| 查表题 | 15/15 |
+| 混合题查表、检索 | 15/15、13/15 |
+| 全部适用环节通过 | 46/50 |
+
+E05、E06、E47、E49 未命中指定资料。题集中复用了 8 道冒烟题。以上结果不衡量在线模型生成、向量检索或引用支撑率。对话最多回看本会话最近三轮，靠规则识别常见指代。复杂的多靶点并列查询仍需核对。
 
 已完成：
 
@@ -18,11 +39,10 @@
 - 关键词检索：`rag/retrieve.py`，BM25 召回 + 中文领域词表扩展 + RRF 融合
 - 向量化与向量库代码：`rag/env.py`、`rag/embed.py`（DashScope `text-embedding-v3`）、`rag/vector_store.py`（ChromaDB）、`rag/vector_sync.py`（按 `content_hash` 增量同步）；`ingest.py` 支持 `--vectors / --no-vectors`
 - 带引用问答链路：`rag/llm.py`（DeepSeek 客户端）、`rag/prompts.py`、`rag/qa.py`（混合检索 → 编号参考资料 → 解析 `[Sn]` 引用 → 写入 `chat_logs`；向量不可用时降级为 BM25 并记录原因）
-- 三路路由与 NL→SQL：`rag/router.py`（规则优先 + 可选大模型兜底）、`rag/sql_agent.py`（23 个固定 SQL 模板 + 大模型生成 SQL + sqlglot 校验 + 只读连接 + 执行超时保护）、`rag/agent.py`（统一问答入口，hybrid 路线先查表再用文献解释）
+- 三路路由与 NL→SQL：`rag/router.py`（规则优先 + 可选大模型兜底）、`rag/sql_agent.py`（可组合的参数化 SQL 模板 + 大模型生成 SQL + sqlglot 校验 + 只读连接 + 执行超时保护）、`rag/agent.py`（统一问答入口，hybrid 路线先查表再用文献解释）
 - Streamlit 页面 `app.py`：智能问答（含引用来源、SQL 明细、有用/没用反馈）、管线速查（筛选 + 阶段/递送分布图 + CSV 下载）、试验复盘（状态统计、终止/撤回试验及原因）、系统日志（各表行数、最近问答、SQL 审计、反馈、入库批次）；`APP_PASSWORD` 访问密码
 - 10 题冒烟集与脚本：`evaluation/smoke_10.json`、`evaluation/smoke.py`
 - 制定开发规范与开发日志制度：`docs/开发规范.md`、`docs/开发日志.md`
-- 单元测试 111 项全部通过（数据库与装载 19 项 + 分块/入库/检索 19 项 + 向量化/向量库/同步/LLM/问答/冒烟 32 项 + 路由/SQL/统一入口/页面 41 项）
 
 | 数据 | 实际数量 | 存放位置 | 入库表 |
 |---|---|---|---|
@@ -33,7 +53,6 @@
 | 管线表（人工核对） | 40 行（8 个已获批、32 个在研/历史项目；来源链接 40/40） | `data/pipeline.csv` | `pipeline` |
 | 向量索引（ChromaDB） | 553 条向量（`text-embedding-v3`，1024 维；集合 `sirna_chunks`，全量构建约 220 秒；二次运行会跳过未变文档） | `chroma_db/`（不入库，可由 `python ingest.py --vectors` 重建） | Chroma 集合 `sirna_chunks` |
 
-当前已入库：`trials` 220 行、`documents` 495 行（487 + 8）、`chunks_fts` 553 行、`pipeline` 40 行、Chroma 553 条向量；`chat_logs` 与 `tool_logs` 已有 2 条真实问答/审计记录（1 条 rag、1 条 hybrid）。
 
 ## 快速开始（当前可运行的数据层与检索层）
 
@@ -43,11 +62,11 @@
 cd my_agent
 python -m pip install -r requirements.txt
 
-# 0. 配置密钥：复制 .env.example 为 .env，填写 DASHSCOPE_API_KEY 与 DEEPSEEK_API_KEY
+# 0. 首次安装请复制 .env.example 为 .env，填写 APP_PASSWORD，模型密钥可按需填写
 #    注意：不要把真实密钥写进 .env.example（该模板受 Git 跟踪）；.env 已被 .gitignore 忽略
 #    （不配置也能运行数据层与纯关键词检索，向量化与问答会明确提示缺密钥）
 
-# 1. 重新抓取三类数据（均可重复运行，约 18 秒 / 5 分钟 / 1 分钟）
+# 1. 可选，仓库已有数据，首次运行建议跳到第 2 步。重新抓取三类数据（均可重复运行，约 18 秒 / 5 分钟 / 1 分钟）
 python crawler/fetch_ctgov.py
 python crawler/fetch_literature.py
 python crawler/fetch_labels.py
@@ -60,27 +79,27 @@ python scripts/load_data.py
 #    （--no-vectors 只做 FTS5；--vectors 强制同步，缺密钥会失败退出；--rebuild 全量重建）
 python ingest.py
 
-# 4. 跑单元测试（111 项，约 30 秒）
+# 4. 跑单元测试
 python -m unittest discover -s tests -v
 
-# 5. 10 题冒烟：默认只检查检索命中（不需要密钥）；加 --with-llm 调用 DeepSeek 检查回答与引用
-python evaluation/smoke.py
-python evaluation/smoke.py --with-llm
+# 5. 10 题冒烟：--bm25-only 只检查关键词检索；加 --with-llm 调用 DeepSeek 检查回答与引用
+python evaluation/smoke.py --bm25-only
+# 在线评测会调用已配置的模型，可能计费
+# python evaluation/smoke.py --with-llm
 
 # 6. 命令行问一句（自动路由：结构化问题走 SQL 模板，不需要密钥；文献问题需要 DEEPSEEK_API_KEY）
 python -m rag.qa "GalNAc 偶联 siRNA 是如何进入肝细胞的？"
 python -c "from rag.agent import answer_query; r=answer_query('已获批的 siRNA 药物有哪些？'); print(r['route'], r['ok']); print(r['answer'])"
 
-# 7. 启动网页（四个页签：智能问答 / 管线速查 / 试验复盘 / 系统日志）
+# 7. 启动网页（管理员比普通用户多一个系统日志页签）
 python -m streamlit run app.py
 ```
 
-> 页面访问密码：在 `.env` 设置 `APP_PASSWORD` 后进入页面需要输入密码；未设置时可进入但会显示无密码保护警告（仅建议本地演示）。
 > 启动方式请用 `python -m streamlit run app.py`（以装齐依赖的那个 Python 环境运行）；直接敲 `streamlit run` 可能调用到缺 `sqlglot`/`chromadb` 的其他环境，导致 SQL 类问题报“缺少依赖”。
 > 页面外观：采用科研青蓝主题的自定义样式（`.streamlit/config.toml` 主题 + `ui_style.py` 注入的 CSS），含顶部品牌横幅、彩色问答徽章、示例问题快捷按钮、语义配色的统计图和统一页脚；右上角 Deploy 按钮已隐藏。
 > 不配密钥时：`已获批的 siRNA 药物有哪些？`、`哪些 siRNA 临床试验被终止了？`、`各阶段的管线数量分布` 等清单/统计问题可直接查库回答；机制/文献类问题会提示“未配置 DEEPSEEK_API_KEY”。
 
-实测 `scripts/load_data.py` 输出：trials 220 条、文献 documents 487 条、监管 documents 8 条、documents 总行数 495、pipeline 40 条；`ingest.py --no-vectors` 在已有索引上重跑 495 篇全部“未变”（553 块，0.73 秒）。10 题冒烟在“仅 BM25、无密钥”下的实际基线为：知识库内命中 5/8，知识库外正确无命中 1/2（详见开发日志）。
+实测 `scripts/load_data.py` 输出：trials 220 条、文献 documents 487 条、监管 documents 8 条、documents 总行数 495、pipeline 40 条；`ingest.py --no-vectors` 在已有索引上重跑 495 篇全部“未变”（553 块，0.73 秒）。10 题冒烟在“仅 BM25、无密钥”下的实际基线为：知识库内命中 6/8，知识库外正确无命中 2/2（详见开发日志）。
 
 > 文献通道说明：Europe PMC 在当前网络下单次请求需 8–30 秒且多次超时，实际改用 NCBI E-utilities（PubMed 官方接口），产出的 Markdown 与元数据格式不变。
 > 向量阈值说明：Chroma 对任何问句都会返回“最近邻”，`rag/vector_store.py` 默认丢弃余弦相似度低于 0.25 的命中（可通过 `min_similarity` 调整）；真实 Embedding 下这个阈值需要结合冒烟结果再定。
@@ -91,7 +110,7 @@ python -m streamlit run app.py
 |---|---|---|
 | 对话、改写、路由、NL→SQL | DeepSeek `deepseek-chat` | 通过 OpenAI 兼容接口调用，`base_url` 为 `https://api.deepseek.com` |
 | 文本向量化 | DashScope `text-embedding-v3` | DeepSeek 不提供 Embedding 接口，向量化使用 DashScope |
-| 向量库 | ChromaDB | 保存片段向量与元数据（集合 `sirna_chunks`，余弦距离）；增量同步与相似度阈值已实现，真实索引待配置密钥后建立 |
+| 向量库 | ChromaDB | 保存片段向量与元数据（集合 `sirna_chunks`，余弦距离）；增量同步与相似度阈值已实现，新环境请单独建立索引 |
 | 关系库 / 全文检索 | SQLite + FTS5 | 保存试验、管线、文档元数据、日志；FTS5 已用于 BM25 关键词召回（553 块） |
 | Web 界面 | Streamlit | 四个页签：智能问答、管线速查、试验复盘、系统日志（`app.py` 已实现，可用 AppTest 无头验证） |
 | 部署 | 阿里云 ECS | 2 核 2 GB，Ubuntu，systemd 或 nohup 守护进程 |
@@ -128,7 +147,9 @@ my_agent/
 │   ├── router.py             # 三路路由：rag / sql / hybrid（规则优先 + 可选大模型兜底）
 │   ├── sql_agent.py          # NL→SQL：固定模板 + 大模型生成 + 校验 + 只读执行 + tool_logs
 │   └── agent.py              # 统一问答入口（含 hybrid 组合回答与日志）
+├── deploy/                   # ECS 部署模板与访问配置检查
 ├── evaluation/
+│   ├── eval.py               # 50 题离线验收，使用临时库
 │   ├── smoke_10.json         # 10 题冒烟集（8 题库内 + 2 题库外）
 │   └── smoke.py              # 冒烟脚本（默认仅检索；--with-llm 调模型）
 ├── scripts/load_data.py      # 幂等装载 trials.json、Markdown 文档与 pipeline.csv
@@ -136,14 +157,14 @@ my_agent/
 │   ├── test_database.py      # 19 项 unittest（建表、只读连接、日志、装载、pipeline）
 │   ├── test_rag.py           # 19 项 unittest（分块、查询扩展、增量入库、检索与 RRF）
 │   ├── test_vector_qa.py     # 32 项 unittest（环境、向量化、Chroma、向量同步、LLM、问答、冒烟）
-│   └── test_router_sql_app.py# 41 项 unittest（路由、SQL 模板/校验/执行、统一入口、页面 AppTest）
+│   └── test_router_sql_app.py# unittest（路由、SQL 模板/校验/执行、统一入口、页面 AppTest）
 ├── docs/                     # 技术方案、数据清洗报告、管线表说明、开发规范、开发日志
 ├── .env.example              # 环境变量模板（不含真实密钥）
 ├── .gitignore
 └── requirements.txt
 ```
 
-规划中（尚未创建）：部署配置（systemd / Nginx / HTTPS 说明与脚本）、正式评测集（50 题）与对照实验记录。
+后续工作包括线上模型实测、向量与混合检索对照、引用人工复核和 ECS 实机验收。
 
 ## 文档
 

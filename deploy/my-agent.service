@@ -1,0 +1,21 @@
+[Unit]
+Description=siRNA Streamlit knowledge base
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=rag
+Group=rag
+WorkingDirectory=/srv/my_agent
+Environment=ALLOW_LOCAL_DEMO=0 ANONYMIZED_TELEMETRY=False
+ExecStartPre=/srv/my_agent/.venv/bin/python -m deploy.check
+ExecStart=/srv/my_agent/.venv/bin/python -m streamlit run app.py --server.headless=true --server.address=127.0.0.1 --server.port=8501
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=true
+PrivateTmp=true
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
