@@ -622,7 +622,8 @@ class AppTestTests(SqlFixture):
         markdown_text = "\n".join(m.value for m in at.markdown)
         self.assertIn("Patisiran", markdown_text)
         self.assertIn("Inclisiran", markdown_text)
-        self.assertTrue(any("结构化查询（SQL）" in c.value for c in at.caption))
+        # 路线标签现由彩色徽章（st.html）渲染，不再是 caption
+        self.assertTrue(any("结构化查询（SQL）" in h.value for h in at.html))
 
         feedback_buttons = [b for b in at.button if b.label == "有用"]
         self.assertEqual(len(feedback_buttons), 1)

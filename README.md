@@ -76,6 +76,8 @@ python -m streamlit run app.py
 ```
 
 > 页面访问密码：在 `.env` 设置 `APP_PASSWORD` 后进入页面需要输入密码；未设置时可进入但会显示无密码保护警告（仅建议本地演示）。
+> 启动方式请用 `python -m streamlit run app.py`（以装齐依赖的那个 Python 环境运行）；直接敲 `streamlit run` 可能调用到缺 `sqlglot`/`chromadb` 的其他环境，导致 SQL 类问题报“缺少依赖”。
+> 页面外观：采用科研青蓝主题的自定义样式（`.streamlit/config.toml` 主题 + `ui_style.py` 注入的 CSS），含顶部品牌横幅、彩色问答徽章、示例问题快捷按钮、语义配色的统计图和统一页脚；右上角 Deploy 按钮已隐藏。
 > 不配密钥时：`已获批的 siRNA 药物有哪些？`、`哪些 siRNA 临床试验被终止了？`、`各阶段的管线数量分布` 等清单/统计问题可直接查库回答；机制/文献类问题会提示“未配置 DEEPSEEK_API_KEY”。
 
 实测 `scripts/load_data.py` 输出：trials 220 条、文献 documents 487 条、监管 documents 8 条、documents 总行数 495、pipeline 40 条；`ingest.py --no-vectors` 在已有索引上重跑 495 篇全部“未变”（553 块，0.73 秒）。10 题冒烟在“仅 BM25、无密钥”下的实际基线为：知识库内命中 5/8，知识库外正确无命中 1/2（详见开发日志）。
