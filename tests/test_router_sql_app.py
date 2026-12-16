@@ -570,6 +570,22 @@ class AppHelperTests(unittest.TestCase):
         self.assertEqual(lines[0], "药物,获批年份")
         self.assertEqual(lines[1], "Patisiran,2018")
 
+    def test_pair_messages_groups_qa_and_keeps_orphans(self):
+        messages = [
+            {"role": "user", "content": "Q1"},
+            {"role": "assistant", "result": {"answer": "A1"}},
+            {"role": "user", "content": "Q2"},
+            {"role": "assistant", "result": {"answer": "A2"}},
+            {"role": "user", "content": "Q3"},
+        ]
+        pairs = app_module._pair_messages(messages)
+        self.assertEqual(
+            [(p["query"], p["message"] is not None) for p in pairs],
+            [("Q1", True), ("Q2", True), ("Q3", False)],
+        )
+        self.assertEqual(pairs[0]["message"]["result"]["answer"], "A1")
+        self.assertEqual(app_module._pair_messages([]), [])
+
 
 class AppTestTests(SqlFixture):
     def setUp(self):
@@ -618,6 +634,23 @@ class AppTestTests(SqlFixture):
         self.assertEqual(feedback_rows, [("up",)])
         chat_rows = self.query("SELECT route, user_query FROM chat_logs ORDER BY id")
         self.assertEqual(chat_rows, [("sql", "已获批的 siRNA 药物有哪些？")])
+
+    def test_newest_answer_first_and_history_collapsed(self):
+        at = self._run_app({"SIRNA_DB_PATH": self.db_path, "APP_PASSWORD": "", "DEEPSEEK_API_KEY": "", "DASHSCOPE_API_KEY": ""})
+        for question in ("已获批的 siRNA 药物有哪些？", "NCT00000001 是什么试验？"):
+            at.text_input(key="qa_input").set_value(question)
+            [b for b in at.button if b.label == "提问"][0].click()
+            at.run()
+            self.assertEqual(list(at.exception), [])
+        # 最新一问的 markdown 出现在最前面，旧问题排在其后（位于折叠的历史面板内）
+        markdowns = [m.value for m in at.markdown]
+        self.assertTrue(markdowns[0].startswith("**问：** NCT00000001 是什么试验？"))
+        old_index = next(i for i, text in enumerate(markdowns) if "已获批的 siRNA 药物有哪些？" in text)
+        self.assertGreater(old_index, 0)
+        # 历史记录放在默认折叠的 expander 中
+        history_expanders = [e for e in at.expander if "历史问答" in (e.label or "")]
+        self.assertEqual(len(history_expanders), 1)
+        self.assertIn("历史问答（1 条", history_expanders[0].label)
 
     def test_password_gate(self):
         at = self._run_app({"SIRNA_DB_PATH": self.db_path, "APP_PASSWORD": "secret-123"})
