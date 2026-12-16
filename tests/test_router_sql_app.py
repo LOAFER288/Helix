@@ -280,9 +280,9 @@ class TemplateTests(SqlFixture):
         self.assertIn("Alnylam", detail["answer"])
 
         trials = sql_agent.answer_sql_question("哪些 siRNA 临床试验被终止了？", db_path=self.db_path, log=False)
-        self.assertEqual(trials["row_count"], 2)
+        self.assertEqual(trials["row_count"], 1)
         self.assertIn("NCT00000001", trials["answer"])
-        self.assertIn("NCT00000004", trials["answer"])
+        self.assertNotIn("NCT00000004", trials["answer"])
 
     def test_sql_query_writes_chat_and_tool_logs(self):
         result = sql_agent.answer_sql_question("已获批的 siRNA 药物有哪些？", db_path=self.db_path, session_id="s1", log=True)
@@ -481,7 +481,7 @@ class AgentTests(SqlFixture):
         self.assertTrue(result["ok"])
         self.assertTrue(result["sql_ok"])
         self.assertTrue(result["rag_ok"])
-        self.assertEqual(result["row_count"], 2)
+        self.assertEqual(result["row_count"], 1)
         self.assertIn("NCT00000001", result["answer"])
         self.assertIn("文献提示", result["answer"])
         self.assertIn("[SQL]", result["answer"])
@@ -495,7 +495,7 @@ class AgentTests(SqlFixture):
         self.assertEqual(logs[0][0], "hybrid")
         self.assertIn("sql", logs[0][1])
         tool = self.query("SELECT sql_ok, row_count FROM tool_logs WHERE id = ?", (result["tool_log_id"],))
-        self.assertEqual(tool[0], (1, 2))
+        self.assertEqual(tool[0], (1, 1))
 
     def test_hybrid_without_llm_key_returns_sql_answer_with_note(self):
         with mock.patch("rag.llm.get_env", side_effect=lambda name, default="": default):

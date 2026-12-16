@@ -7,8 +7,8 @@
    管线阶段与状态分布、终止/撤回的临床试验、试验分期与状态分布等，直接执行
    人工写好的参数化 SELECT，不依赖大模型，答辩演示稳定、也省钱；
 2. **模板没覆盖的问题**才调用 DeepSeek 生成 SQL，并要求只输出单条 SELECT；
-3. **三重防护**：sqlglot 解析校验（只允许单条 SELECT、禁止写操作关键字）→
-   强制/截断 `LIMIT`（默认 100、最多 200）→ 只读连接 + 执行步数上限（防止
+3. **查询限制**：sqlglot 解析校验（只允许单条 SELECT、禁止写操作关键字）→
+   强制/截断 `LIMIT`（默认 100、最多 200）→ 仅允许读取试验和管线表 + 执行步数上限（防止
    笛卡尔积之类的慢查询卡死页面）；
 4. 数字只来自 SQL 实际返回的行，回答文本由代码按结果拼出，不让大模型“记数字”；
 5. 每次查询把 SQL、是否成功、行数、错误写入 `tool_logs`，问答摘要写入
@@ -24,7 +24,7 @@ import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Optional, Sequence
+from typing import Any, Optional, Sequence
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
@@ -111,14 +111,15 @@ INDICATION_ALIASES: tuple[tuple[tuple[str, ...], str], ...] = (
 _PHASE_ROMAN = {"i": "1", "ii": "2", "iii": "3", "iv": "4", "一": "1", "二": "2", "两": "2", "三": "3", "四": "4"}
 
 _STATUS_PATTERNS: tuple[tuple[tuple[str, ...], str], ...] = (
+    (("活跃", "未招募但活跃", "不再招募"), "ACTIVE_NOT_RECRUITING"),
     (("尚未招募", "未开始招募", "未招募"), "NOT_YET_RECRUITING"),
     (("招募中", "正在招募", "招募"), "RECRUITING"),
     (("已完成", "完成"), "COMPLETED"),
-    (("已终止", "终止", "停止"), "TERMINATED"),
+    (("已终止", "终止", "停止", "叫停"), "TERMINATED"),
     (("已撤回", "撤回", "撤销"), "WITHDRAWN"),
     (("已批准上市", "批准上市"), "APPROVED_FOR_MARKETING"),
     (("状态未知", "未知"), "UNKNOWN"),
-    (("活跃", "未招募但活跃"), "ACTIVE_NOT_RECRUITING"),
+    (("暂停",), "SUSPENDED"),
 )
 
 
@@ -133,7 +134,7 @@ def _contains_word(text: str, term: str) -> bool:
 
 
 def extract_nct(text: str) -> Optional[str]:
-    match = re.search(r"\bNCT\d{8}\b", text, re.IGNORECASE)
+    match = re.search(r"(?<![A-Za-z0-9])NCT\d{8}(?![A-Za-z0-9])", text, re.IGNORECASE)
     return match.group(0).upper() if match else None
 
 
@@ -172,7 +173,7 @@ def extract_phase(text: str) -> Optional[tuple[str, Optional[str]]]:
     match = re.search(r"([1-4])\s*/\s*([1-4])\s*期", lowered)
     if match:
         return match.group(1), match.group(2)
-    match = re.search(r"phase\s*(iii|ii|iv|i)\b", lowered)
+    match = re.search(r"phase\s*(iii|ii|iv|i)(?![a-z0-9])", lowered)
     if match:
         return _PHASE_ROMAN[match.group(1)], None
     match = re.search(r"(iii|ii|iv|i)\s*期", lowered)
@@ -240,447 +241,139 @@ class TemplateMatch:
     tables: tuple[str, ...] = ()
 
 
-@dataclass(frozen=True)
-class SQLTemplate:
-    name: str
-    description: str
-    matcher: Callable[[str], Optional[TemplateMatch]]
+# 问“有哪些”“有多少”“分布如何”共用筛选条件，避免单条件模板先命中而吞掉后续条件。
+# 每个元素依次为展示名、固定 SQL 片段、绑定参数。问句内容只能作为绑定参数传入。
+Filter = tuple[str, str, tuple]
 
 
-def _t_trial_by_nct(text: str) -> Optional[TemplateMatch]:
-    nct = extract_nct(text)
-    if not nct:
-        return None
-    return TemplateMatch(
-        "trial_by_nct",
-        "SELECT nct_id, title, status, phase, why_stopped, sponsor, enrollment, start_date, completion_date, url "
-        "FROM trials WHERE nct_id = ?",
-        (nct,),
-        ("trials",),
-    )
-
-
-def _t_trials_by_drug(text: str) -> Optional[TemplateMatch]:
-    if not any(word in text.lower() for word in ("试验", "trial", "临床")):
-        return None
+def _pipeline_filters(text: str) -> list[Filter]:
+    filters: list[Filter] = []
     drug = extract_drug(text)
-    if not drug:
-        return None
-    base = drug.split("(")[0].strip()
-    return TemplateMatch(
-        "trials_by_drug",
-        "SELECT nct_id, title, status, phase, sponsor, start_date, url FROM trials "
-        "WHERE title LIKE ? OR interventions LIKE ? OR summary LIKE ? ORDER BY nct_id",
-        (f"%{base}%", f"%{base}%", f"%{base}%"),
-        ("trials",),
-    )
-
-
-def _t_pipeline_drug_detail(text: str) -> Optional[TemplateMatch]:
-    drug = extract_drug(text)
-    if not drug:
-        return None
-    return TemplateMatch(
-        "pipeline_drug_detail",
-        "SELECT drug_name, target_gene, indications, delivery_system, company, highest_phase, status, "
-        "approved_year, nct_ids, source_url FROM pipeline WHERE drug_name = ?",
-        (drug,),
-        ("pipeline",),
-    )
-
-
-def _t_pipeline_approved(text: str) -> Optional[TemplateMatch]:
-    if not any(word in text for word in ("已获批", "获批", "批准上市", "上市药物", "approved")):
-        return None
-    if "试验" in text and "药" not in text and "管线" not in text:
-        return None
-    return TemplateMatch(
-        "pipeline_approved",
-        "SELECT drug_name, target_gene, indications, delivery_system, company, approved_year FROM pipeline "
-        "WHERE status = 'Approved' ORDER BY approved_year",
-        (),
-        ("pipeline",),
-    )
-
-
-def _t_pipeline_by_target(text: str) -> Optional[TemplateMatch]:
-    if not any(word in text for word in ("管线", "药物", "药", "项目", "靶向", "靶点", "靶基因", "有")):
-        return None
-    target = extract_target(text)
-    if not target:
-        return None
-    return TemplateMatch(
-        "pipeline_by_target",
-        "SELECT drug_name, target_gene, indications, company, highest_phase, status, approved_year FROM pipeline "
-        "WHERE target_gene LIKE ? ORDER BY highest_phase, drug_name",
-        (f"%{target}%",),
-        ("pipeline",),
-    )
-
-
-def _t_pipeline_by_delivery(text: str) -> Optional[TemplateMatch]:
-    delivery = extract_delivery(text)
-    if not delivery:
-        return None
-    if not any(word in text for word in ("管线", "药物", "药", "项目", "递送", "偶联", "有")):
-        return None
-    return TemplateMatch(
-        "pipeline_by_delivery",
-        "SELECT drug_name, target_gene, delivery_system, highest_phase, status FROM pipeline "
-        "WHERE delivery_system LIKE ? ORDER BY drug_name",
-        (f"%{delivery}%",),
-        ("pipeline",),
-    )
-
-
-def _t_pipeline_by_company(text: str) -> Optional[TemplateMatch]:
-    company = extract_company(text)
-    if not company:
-        return None
-    if not any(word in text for word in ("管线", "药物", "药", "项目", "公司", "有")):
-        return None
-    return TemplateMatch(
-        "pipeline_by_company",
-        "SELECT drug_name, target_gene, indications, highest_phase, status FROM pipeline "
-        "WHERE company LIKE ? ORDER BY drug_name",
-        (f"%{company}%",),
-        ("pipeline",),
-    )
-
-
-def _t_pipeline_terminated(text: str) -> Optional[TemplateMatch]:
-    if "试验" in text or "trial" in text.lower():
-        return None
-    if not any(word in text for word in ("终止", "撤回", "停止", "叫停")):
-        return None
-    return TemplateMatch(
-        "pipeline_terminated",
-        "SELECT drug_name, target_gene, company, highest_phase, status FROM pipeline "
-        "WHERE status = 'Terminated' ORDER BY drug_name",
-        (),
-        ("pipeline",),
-    )
-
-
-def _t_pipeline_phase_distribution(text: str) -> Optional[TemplateMatch]:
-    if "管线" not in text and "药物" not in text and "项目" not in text:
-        return None
-    if not any(word in text for word in ("分布", "各阶段", "各期", "每个阶段", "多少", "数量", "统计", "占比")):
-        return None
-    if not any(word in text for word in ("阶段", "分期", "期别", "phase")):
-        return None
-    if extract_phase(text) is not None:
-        return None  # 问的是某一期，不是分布
-    return TemplateMatch(
-        "pipeline_phase_distribution",
-        "SELECT highest_phase AS 最高阶段, COUNT(*) AS 数量 FROM pipeline GROUP BY highest_phase ORDER BY 数量 DESC",
-        (),
-        ("pipeline",),
-    )
-
-
-def _t_pipeline_count_filtered(text: str) -> Optional[TemplateMatch]:
-    if not any(word in text for word in ("管线", "药物", "项目")):
-        return None
-    if not any(word in text for word in ("多少", "几个", "几条", "总数", "一共", "总共", "数量", "有几")):
-        return None
-    conds: list[str] = []
-    params: list = []
+    if drug:
+        filters.append(("drug_detail", "drug_name = ?", (drug,)))
     phase = extract_phase(text)
     if phase:
         main, secondary = phase
-        conds.append("highest_phase = ?")
-        params.append(f"Phase {main}/{secondary}" if secondary else f"Phase {main}")
-    target = extract_target(text)
-    if target:
-        conds.append("target_gene LIKE ?")
-        params.append(f"%{target}%")
-    delivery = extract_delivery(text)
-    if delivery:
-        conds.append("delivery_system LIKE ?")
-        params.append(f"%{delivery}%")
-    company = extract_company(text)
-    if company:
-        conds.append("company LIKE ?")
-        params.append(f"%{company}%")
-    if "已获批" in text or "批准上市" in text:
-        conds.append("status = 'Approved'")
-    elif "终止" in text or "撤回" in text:
-        conds.append("status = 'Terminated'")
-    if not conds:
-        return None
-    sql = "SELECT COUNT(*) AS 管线数量 FROM pipeline WHERE " + " AND ".join(conds)
-    return TemplateMatch("pipeline_count_filtered", sql, tuple(params), ("pipeline",))
+        value = f"Phase {main}/{secondary}" if secondary else f"Phase {main}"
+        filters.append(("by_phase", "highest_phase = ?", (value,)))
+    for label, column, value in (
+        ("by_target", "target_gene", extract_target(text)),
+        ("by_delivery", "delivery_system", extract_delivery(text)),
+        ("by_company", "company", extract_company(text)),
+        ("by_indication", "indications", extract_indication_keyword(text)),
+    ):
+        if value:
+            filters.append((label, f"{column} LIKE ?", (f"%{value}%",)))
+    if "未获批" in text or "尚未批准" in text:
+        filters.append(("unapproved", "status <> 'Approved'", ()))
+    elif any(word in text.lower() for word in ("获批", "已批准", "批准上市", "上市药物", "approved")):
+        filters.append(("approved", "status = 'Approved'", ()))
+    if "在研" in text:
+        filters.append(("active", "status = 'Active'", ()))
+    elif any(word in text for word in ("终止", "停止", "叫停", "撤回")):
+        filters.append(("terminated", "status = 'Terminated'", ()))
+    elif "已完成" in text:
+        filters.append(("completed", "status = 'Completed'", ()))
+    return filters
 
 
-def _t_pipeline_status_distribution(text: str) -> Optional[TemplateMatch]:
-    if "管线" not in text and "药物" not in text and "项目" not in text:
-        return None
-    if "状态" not in text:
-        return None
-    if not any(word in text for word in ("分布", "统计", "多少", "数量", "占比", "各")):
-        return None
-    return TemplateMatch(
-        "pipeline_status_distribution",
-        "SELECT status AS 状态, COUNT(*) AS 数量 FROM pipeline GROUP BY status ORDER BY 数量 DESC",
-        (),
-        ("pipeline",),
-    )
-
-
-def _t_pipeline_by_phase(text: str) -> Optional[TemplateMatch]:
-    phase = extract_phase(text)
-    if not phase:
-        return None
-    if not any(word in text for word in ("管线", "药物", "药", "项目", "有")):
-        return None
-    if "试验" in text and "药" not in text and "管线" not in text:
-        return None
-    main, secondary = phase
-    if secondary:
-        value = f"Phase {main}/{secondary}"
-        sql = (
-            "SELECT drug_name, target_gene, indications, company, highest_phase, status FROM pipeline "
-            "WHERE highest_phase = ? ORDER BY drug_name"
-        )
-        params: tuple = (value,)
-    else:
-        sql = (
-            "SELECT drug_name, target_gene, indications, company, highest_phase, status FROM pipeline "
-            "WHERE highest_phase = ? ORDER BY drug_name"
-        )
-        params = (f"Phase {main}",)
-    return TemplateMatch("pipeline_by_phase", sql, params, ("pipeline",))
-
-
-def _t_pipeline_by_indication(text: str) -> Optional[TemplateMatch]:
-    keyword = extract_indication_keyword(text)
-    if not keyword:
-        return None
-    if not any(word in text for word in ("管线", "药物", "药", "项目", "适应症", "治疗", "有")):
-        return None
-    return TemplateMatch(
-        "pipeline_by_indication",
-        "SELECT drug_name, target_gene, indications, highest_phase, status FROM pipeline "
-        "WHERE indications LIKE ? ORDER BY drug_name",
-        (f"%{keyword}%",),
-        ("pipeline",),
-    )
-
-
-def _t_pipeline_count(text: str) -> Optional[TemplateMatch]:
-    if not any(word in text for word in ("管线", "药物", "项目")):
-        return None
-    if not any(word in text for word in ("多少", "几个", "几条", "总数", "一共", "总共", "数量")):
-        return None
-    if extract_phase(text) or extract_target(text) or extract_delivery(text) or extract_company(text):
-        return None
-    # “按公司分组统计数量”“各公司分别有多少”不是求总数，交给大模型生成 GROUP BY
-    if any(word in text for word in ("按", "分组", "分别", "每个", "各公司", "各靶点", "各阶段", "各期")):
-        return None
-    return TemplateMatch(
-        "pipeline_count",
-        "SELECT COUNT(*) AS 管线总数 FROM pipeline",
-        (),
-        ("pipeline",),
-    )
-
-
-def _t_pipeline_list(text: str) -> Optional[TemplateMatch]:
-    if not any(word in text for word in ("管线", "在研", "药物", "项目")):
-        return None
-    if not any(word in text for word in ("哪些", "列出", "清单", "名单", "列表", "有什么")):
-        return None
-    return TemplateMatch(
-        "pipeline_list",
-        "SELECT drug_name, target_gene, highest_phase, status, approved_year FROM pipeline "
-        "ORDER BY CASE highest_phase WHEN 'Approved' THEN 0 WHEN 'Phase 3' THEN 1 WHEN 'Phase 2' THEN 2 "
-        "WHEN 'Phase 1/2' THEN 3 WHEN 'Phase 1' THEN 4 ELSE 5 END, drug_name",
-        (),
-        ("pipeline",),
-    )
-
-
-def _t_trials_terminated(text: str) -> Optional[TemplateMatch]:
-    lowered = text.lower()
-    if not any(word in lowered for word in ("试验", "trial", "临床")):
-        return None
-    if not any(word in text for word in ("终止", "撤回", "停止", "叫停")):
-        return None
-    return TemplateMatch(
-        "trials_terminated",
-        "SELECT nct_id, title, status, phase, why_stopped, sponsor, url FROM trials "
-        "WHERE status IN ('TERMINATED', 'WITHDRAWN') ORDER BY status, nct_id",
-        (),
-        ("trials",),
-    )
-
-
-def _t_trials_by_status(text: str) -> Optional[TemplateMatch]:
-    lowered = text.lower()
-    if not any(word in lowered for word in ("试验", "trial", "临床")):
-        return None
+def _trial_filters(text: str, count: bool) -> list[Filter]:
+    filters: list[Filter] = []
     status = extract_trial_status(text)
-    if not status:
-        return None
-    if status == "TERMINATED" and "撤回" not in text:
-        return None  # 交给 trials_terminated 一起列出终止+撤回
-    return TemplateMatch(
-        "trials_by_status",
-        "SELECT nct_id, title, status, phase, why_stopped, sponsor, start_date, url FROM trials "
-        "WHERE status = ? ORDER BY nct_id",
-        (status,),
-        ("trials",),
-    )
-
-
-def _t_trials_by_phase(text: str) -> Optional[TemplateMatch]:
-    lowered = text.lower()
-    if not any(word in lowered for word in ("试验", "trial", "临床")):
-        return None
-    phase = extract_phase(text)
-    if not phase:
-        return None
-    if any(word in text for word in ("分布", "各期", "各阶段", "每个阶段", "多少", "统计")):
-        return None  # 分布模板处理
-    return TemplateMatch(
-        "trials_by_phase",
-        "SELECT nct_id, title, status, phase, sponsor, start_date, url FROM trials "
-        "WHERE phase LIKE ? ORDER BY nct_id",
-        (_phase_like(phase),),
-        ("trials",),
-    )
-
-
-def _t_trials_status_distribution(text: str) -> Optional[TemplateMatch]:
-    lowered = text.lower()
-    if not any(word in lowered for word in ("试验", "trial", "临床")):
-        return None
-    if "状态" not in text:
-        return None
-    if not any(word in text for word in ("分布", "统计", "多少", "数量", "占比", "各")):
-        return None
-    return TemplateMatch(
-        "trials_status_distribution",
-        "SELECT status AS 状态, COUNT(*) AS 数量 FROM trials GROUP BY status ORDER BY 数量 DESC",
-        (),
-        ("trials",),
-    )
-
-
-def _t_trials_phase_distribution(text: str) -> Optional[TemplateMatch]:
-    lowered = text.lower()
-    if not any(word in lowered for word in ("试验", "trial", "临床")):
-        return None
-    if not any(word in text for word in ("分期", "各期", "阶段")):
-        return None
-    if not any(word in text for word in ("分布", "统计", "多少", "数量", "占比", "各")):
-        return None
-    return TemplateMatch(
-        "trials_phase_distribution",
-        "SELECT phase AS 分期, COUNT(*) AS 数量 FROM trials GROUP BY phase ORDER BY 数量 DESC",
-        (),
-        ("trials",),
-    )
-
-
-def _t_trials_count_filtered(text: str) -> Optional[TemplateMatch]:
-    lowered = text.lower()
-    if not any(word in lowered for word in ("试验", "trial", "临床")):
-        return None
-    if not any(word in text for word in ("多少", "几个", "几条", "总数", "一共", "总共", "数量", "有几", "多少项")):
-        return None
-    conds: list[str] = []
-    params: list = []
-    status = extract_trial_status(text)
-    phase = extract_phase(text)
-    drug = extract_drug(text)
-    if status:
-        if status == "TERMINATED" and "撤回" in text:
-            conds.append("status IN ('TERMINATED', 'WITHDRAWN')")
+    if status in ("TERMINATED", "WITHDRAWN"):
+        stopped = any(w in text for w in ("终止", "停止", "叫停"))
+        withdrawn = any(w in text for w in ("撤回", "撤销"))
+        if stopped and withdrawn:
+            filters.append(("stopped", "status IN ('TERMINATED', 'WITHDRAWN')", ()))
+        elif stopped and not count:
+            filters.append(("terminated", "status = 'TERMINATED'", ()))
         else:
-            conds.append("status = ?")
-            params.append(status)
+            filters.append(("by_status", "status = ?", (status,)))
+    elif status:
+        filters.append(("by_status", "status = ?", (status,)))
+    phase = extract_phase(text)
     if phase:
-        conds.append("phase LIKE ?")
-        params.append(_phase_like(phase))
+        filters.append(("by_phase", "phase LIKE ?", (_phase_like(phase),)))
+    drug = extract_drug(text)
     if drug:
-        base = drug.split("(")[0].strip()
-        conds.append("(title LIKE ? OR interventions LIKE ? OR summary LIKE ?)")
-        params.extend([f"%{base}%", f"%{base}%", f"%{base}%"])
-    if not conds:
-        return None
-    sql = "SELECT COUNT(*) AS 试验数量 FROM trials WHERE " + " AND ".join(conds)
-    return TemplateMatch("trials_count_filtered", sql, tuple(params), ("trials",))
-
-
-def _t_trials_count(text: str) -> Optional[TemplateMatch]:
-    lowered = text.lower()
-    if not any(word in lowered for word in ("试验", "trial", "临床")):
-        return None
-    if not any(word in text for word in ("多少", "几个", "几条", "总数", "一共", "总共", "数量")):
-        return None
-    if extract_phase(text) or extract_trial_status(text) or extract_drug(text):
-        return None
-    return TemplateMatch(
-        "trials_count",
-        "SELECT COUNT(*) AS 试验总数 FROM trials",
-        (),
-        ("trials",),
-    )
-
-
-def _t_trials_list(text: str) -> Optional[TemplateMatch]:
-    lowered = text.lower()
-    if not any(word in lowered for word in ("试验", "trial", "临床")):
-        return None
-    if not any(word in text for word in ("哪些", "列出", "清单", "名单", "列表", "有什么")):
-        return None
-    return TemplateMatch(
-        "trials_list",
-        "SELECT nct_id, title, status, phase, sponsor, start_date, url FROM trials ORDER BY nct_id",
-        (),
-        ("trials",),
-    )
-
-
-TEMPLATES: tuple[SQLTemplate, ...] = (
-    SQLTemplate("trial_by_nct", "按 NCT 号查单个试验", _t_trial_by_nct),
-    SQLTemplate("trials_by_drug", "查某个药物的临床试验", _t_trials_by_drug),
-    SQLTemplate("pipeline_drug_detail", "查单个药物的管线详情", _t_pipeline_drug_detail),
-    SQLTemplate("pipeline_approved", "列出已获 FDA 批准药物", _t_pipeline_approved),
-    SQLTemplate("pipeline_by_target", "按靶基因查管线", _t_pipeline_by_target),
-    SQLTemplate("pipeline_by_delivery", "按递送系统查管线", _t_pipeline_by_delivery),
-    SQLTemplate("pipeline_by_company", "按公司查管线", _t_pipeline_by_company),
-    SQLTemplate("pipeline_terminated", "管线中已终止的项目", _t_pipeline_terminated),
-    SQLTemplate("pipeline_status_distribution", "管线状态分布", _t_pipeline_status_distribution),
-    SQLTemplate("pipeline_phase_distribution", "管线各阶段数量分布", _t_pipeline_phase_distribution),
-    SQLTemplate("pipeline_count_filtered", "带筛选条件的管线计数", _t_pipeline_count_filtered),
-    SQLTemplate("pipeline_by_phase", "按最高临床阶段查管线", _t_pipeline_by_phase),
-    SQLTemplate("pipeline_by_indication", "按适应症查管线", _t_pipeline_by_indication),
-    SQLTemplate("pipeline_count", "管线总数", _t_pipeline_count),
-    SQLTemplate("pipeline_list", "列出全部管线", _t_pipeline_list),
-    SQLTemplate("trials_count_filtered", "带筛选条件的试验计数", _t_trials_count_filtered),
-    SQLTemplate("trials_terminated", "已终止/撤回的临床试验", _t_trials_terminated),
-    SQLTemplate("trials_status_distribution", "试验状态分布", _t_trials_status_distribution),
-    SQLTemplate("trials_phase_distribution", "试验分期分布", _t_trials_phase_distribution),
-    SQLTemplate("trials_by_status", "按状态查试验", _t_trials_by_status),
-    SQLTemplate("trials_by_phase", "按分期查试验", _t_trials_by_phase),
-    SQLTemplate("trials_list", "列出临床试验清单", _t_trials_list),
-    SQLTemplate("trials_count", "试验总数", _t_trials_count),
-)
+        pattern = "%" + drug.split("(")[0].strip() + "%"
+        filters.append(("by_drug", "(title LIKE ? OR interventions LIKE ? OR summary LIKE ?)", (pattern,) * 3))
+    for label, column, value in (
+        ("by_sponsor", "sponsor", extract_company(text)),
+        ("by_condition", "conditions", extract_indication_keyword(text)),
+    ):
+        if value:
+            filters.append((label, f"{column} LIKE ?", (f"%{value}%",)))
+    return filters
 
 
 def match_template(query: str) -> Optional[TemplateMatch]:
-    """按固定顺序匹配模板，返回第一个命中的；没有命中返回 None。"""
+    """先确定表和筛选条件，再生成列表、计数或分组查询。"""
     text = (query or "").strip()
     if not text:
         return None
-    for template in TEMPLATES:
-        result = template.matcher(text)
-        if result is not None:
-            return result
-    return None
+    nct = extract_nct(text)
+    if nct:
+        return TemplateMatch(
+            "trial_by_nct",
+            "SELECT nct_id, title, status, phase, why_stopped, sponsor, enrollment, start_date, completion_date, url "
+            "FROM trials WHERE nct_id = ?",
+            (nct,), ("trials",),
+        )
+
+    is_trial = "试验" in text or "trial" in text.lower() or (
+        "临床" in text and not any(w in text for w in ("管线", "药物", "项目", "临床阶段"))
+    )
+    pipeline_words = ("管线", "药", "项目", "靶", "在研", "获批", "批准上市", "递送", "偶联", "适应症", "治疗", "有")
+    if not is_trial and not any(w in text for w in pipeline_words) and not extract_drug(text):
+        return None
+    # 试验表没有靶点、递送方式字段，时间段也不能简单按关键词筛选。
+    # 这些问题交给后续 SQL 生成步骤，避免将无关记录当作筛选结果。
+    if is_trial and (extract_target(text) or extract_delivery(text)) and not extract_drug(text):
+        return None
+    if re.search(r"(?<!\d)(?:19|20)\d{2}\s*年", text):
+        return None
+    table = "trials" if is_trial else "pipeline"
+    count = any(w in text for w in ("多少", "几个", "几条", "几项", "几种", "总数", "一共", "总共", "数量", "有几"))
+    filters = _trial_filters(text, count) if is_trial else _pipeline_filters(text)
+    where = " WHERE " + " AND ".join(cond for _, cond, _ in filters) if filters else ""
+    params = tuple(value for _, _, values in filters for value in values)
+
+    grouped = any(w in text for w in ("分布", "统计", "占比", "各", "每个", "分组")) or count
+    if grouped and "状态" in text:
+        name, field, alias = "status_distribution", "status", "状态"
+    elif grouped and any(w in text for w in ("分期", "阶段", "各期", "期别")) and not extract_phase(text):
+        name, field, alias = ("phase_distribution", "phase", "分期") if is_trial else (
+            "phase_distribution", "highest_phase", "最高阶段"
+        )
+    else:
+        name = ""
+    if name:
+        sql = f"SELECT {field} AS {alias}, COUNT(*) AS 数量 FROM {table}{where} GROUP BY {field} ORDER BY 数量 DESC, {field}"
+    elif any(w in text for w in ("分组", "分别", "每个", "各公司", "各靶点", "各阶段", "各期", "排名", "占比")):
+        # 超出模板支持的分组和排序问题交给后续 SQL 生成步骤。
+        return None
+    elif count:
+        name = "count_filtered" if filters else "count"
+        alias = ("试验" if is_trial else "管线") + ("数量" if filters else "总数")
+        sql = f"SELECT COUNT(*) AS {alias} FROM {table}{where}"
+    else:
+        if not filters and not any(w in text for w in ("哪些", "列出", "清单", "名单", "列表", "有什么")):
+            return None
+        # 展示最具体的模板名。无论展示名是什么，所有条件都保留在 WHERE 中。
+        labels = [label for label, _, _ in filters if label != "active"]
+        name = labels[0] if len(labels) == 1 else ("filtered" if filters else "list")
+        if is_trial:
+            fields = "nct_id, title, status, phase, why_stopped, sponsor, start_date, url"
+            order = "nct_id"
+        else:
+            fields = "drug_name, target_gene, indications, delivery_system, company, highest_phase, status, approved_year"
+            if name == "drug_detail":
+                fields += ", nct_ids, source_url"
+            order = "approved_year, drug_name" if name == "approved" else "drug_name"
+        # 窗口函数在 LIMIT 之前计数，单次查询就能同时得到总数和稳定排序的首批记录。
+        sql = f"SELECT {fields}, COUNT(*) OVER () AS _matched_total FROM {table}{where} ORDER BY {order}"
+    return TemplateMatch(f"{table}_{name}", sql, params, (table,))
 
 
 # ---------------------------------------------------------------------------
@@ -785,7 +478,18 @@ def execute_sql(
         counter["ops"] += 1
         return 1 if counter["ops"] > timeout_ops // 10000 else 0
 
+    def _authorize(action, table, column, schema, source):
+        # COUNT(*) 有时不提供库名，需按实际表名拦截，同时允许 WITH 中的临时结果。
+        if action == sqlite3.SQLITE_READ and table not in {"trials", "pipeline"} and (
+            schema is not None or table in private_tables
+        ):
+            return sqlite3.SQLITE_DENY
+        return sqlite3.SQLITE_OK
+
     try:
+        private_tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master")}
+        private_tables.update({"sqlite_master", "sqlite_temp_master"})
+        conn.set_authorizer(_authorize)
         conn.set_progress_handler(_progress, 10000)
         cursor = conn.execute(sql, tuple(params))
         columns = [item[0] for item in (cursor.description or [])]
@@ -852,7 +556,7 @@ pipeline(drug_name TEXT PRIMARY KEY, target_gene TEXT, indications TEXT, deliver
 问：Alnylam 有哪些管线？ → SELECT drug_name, target_gene, indications, highest_phase, status FROM pipeline WHERE company LIKE '%Alnylam%' ORDER BY drug_name LIMIT 50;
 问：各阶段的管线数量分布 → SELECT highest_phase, COUNT(*) AS cnt FROM pipeline GROUP BY highest_phase ORDER BY cnt DESC;
 问：已完成的三期临床试验有多少项？ → SELECT COUNT(*) AS cnt FROM trials WHERE status = 'COMPLETED' AND phase LIKE '%PHASE3%';
-问：哪些临床试验被终止了？ → SELECT nct_id, title, phase, why_stopped FROM trials WHERE status IN ('TERMINATED','WITHDRAWN') ORDER BY nct_id LIMIT 50;"""
+问：哪些临床试验被终止了？ → SELECT nct_id, title, phase, why_stopped FROM trials WHERE status = 'TERMINATED' ORDER BY nct_id LIMIT 50;"""
 
 
 def generate_sql(query: str, llm: Any, previous_error: str = "") -> tuple[str, str]:
@@ -916,11 +620,12 @@ def summarize_rows(
     row_count: int,
     truncated: bool = False,
     max_table_rows: int = 20,
+    total_count: Optional[int] = None,
 ) -> str:
     """按模板类型把结果拼成中文摘要（数字全部来自实际返回行）。"""
     if not rows:
         return "数据库中没有查到符合条件的记录。"
-    if template_name.endswith("_count"):
+    if template_name.endswith(("_count", "_count_filtered")):
         first = rows[0]
         value = next(iter(first.values()), 0)
         return f"数据库中共有 **{value}** 条记录。"
@@ -931,7 +636,7 @@ def summarize_rows(
             if len(keys) >= 2:
                 label = keys[0] if str(keys[0]).strip() else "（空）"
                 lines.append(f"- {label}：{keys[1]}")
-        lines.append(f"\n共 {row_count} 个分组。")
+        lines.append(f"\n本次返回 {row_count} 个分组。" if truncated else f"\n共 {row_count} 个分组。")
         return "\n".join(lines)
     if template_name == "pipeline_drug_detail" and len(rows) == 1:
         row = rows[0]
@@ -945,7 +650,13 @@ def summarize_rows(
             lines.append(f"- {_COLUMN_LABELS.get(col, col)}：{value}")
         return "\n".join(lines)
 
-    intro = f"共查到 **{row_count}** 条记录" + ("（结果较多，仅显示前 20 行）" if row_count > max_table_rows or truncated else "") + "："
+    if total_count is None:
+        intro = f"本次查询返回 **{row_count}** 条记录"
+    else:
+        intro = f"共查到 **{total_count}** 条记录"
+    if truncated or row_count > max_table_rows:
+        intro += f"（仅展示前 {min(max_table_rows, row_count)} 条）"
+    intro += "："
     return intro + "\n\n" + rows_to_markdown(rows, columns, max_rows=max_table_rows)
 
 
@@ -961,12 +672,15 @@ def answer_sql_question(
     session_id: str = "",
     log: bool = True,
     max_rows: int = DEFAULT_MAX_ROWS,
+    original_query: Optional[str] = None,
 ) -> dict:
     """回答一个结构化查询问题，返回结构化结果（不直接打印）。
 
     返回键：query、route（恒为 "sql"）、ok、answer、sql、params、template、columns、
-    rows、row_count、truncated、error、used_llm、model、explanation、latency_ms、
+    rows、row_count、total_count、truncated、error、used_llm、model、explanation、latency_ms、
     log_id、tool_log_id、log_error。
+    row_count 是实际返回的行数，total_count 是列表模板在截断前的总条数。
+    original_query 为多轮追问时用户实际输入的原文，仅用于记录日志。
     - 固定模板命中时不需要大模型（used_llm=False）；
     - 模板未命中时用 llm（为空则创建 DeepSeekClient，缺密钥抛 LLMError）；
       生成结果校验或执行失败会带着错误重试一次。
@@ -1024,11 +738,15 @@ def answer_sql_question(
     row_count = int(exec_result.get("row_count") or 0)
     truncated = bool(exec_result.get("truncated"))
 
+    total_count = None
     if ok:
-        if template_name:
-            answer = summarize_rows(template_name, columns, rows, row_count, truncated)
-        else:
-            answer = summarize_rows("custom", columns, rows, row_count, truncated)
+        if template_name and "_matched_total" in columns:
+            total_count = int(rows[0]["_matched_total"]) if rows else 0
+            columns.remove("_matched_total")
+            for row in rows:
+                row.pop("_matched_total")
+            truncated = truncated or total_count > row_count
+        answer = summarize_rows(template_name or "custom", columns, rows, row_count, truncated, total_count=total_count)
         answer += f"\n\n> 以上结果由 SQLite 查询得到（SQL：`{sql}`）。"
     else:
         answer = f"查询没有成功：{error}"
@@ -1047,9 +765,10 @@ def answer_sql_question(
                 "columns": columns,
                 "rows": rows[:20],
                 "row_count": row_count,
+                "total_count": total_count,
             }
             log_id = database.save_log(
-                clean_query,
+                original_query or clean_query,
                 retrieved_context=json.dumps(context_payload, ensure_ascii=False),
                 bot_response=answer,
                 session_id=session_id,
@@ -1060,7 +779,7 @@ def answer_sql_question(
             )
             tool_log_id = database.save_tool_log(
                 log_id,
-                clean_query,
+                original_query or clean_query,
                 sql,
                 ok,
                 row_count,
@@ -1081,6 +800,7 @@ def answer_sql_question(
         "columns": columns,
         "rows": rows,
         "row_count": row_count,
+        "total_count": total_count,
         "truncated": truncated,
         "error": error,
         "used_llm": used_llm,
