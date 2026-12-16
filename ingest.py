@@ -5,6 +5,7 @@
 用法（仓库根目录）：
     python ingest.py [--db PATH] [--data-dir PATH] [--max-tokens 500]
                      [--overlap-tokens 70] [--rebuild] [--batch-id ID]
+                     [--vectors | --no-vectors] [--chroma-dir PATH]
 
 流程：
 1. 调用 `database.init_database()` 确保 8 张表（含 `chunks_fts`）存在；
@@ -20,8 +21,13 @@
    写入 `chunks_fts(doc_id, chunk_id, text)`；每个发生变化的文档在 `ingest_log`
    里记一行（batch_id、doc_id、content_hash、action、chunks）。
 
-当前阶段只写 FTS5 关键词索引；向量索引（ChromaDB + DashScope Embedding）需要
-本地 `.env` 里的 DASHSCOPE_API_KEY，在下一阶段接入，本脚本暂不写入向量库。
+向量索引（ChromaDB + DashScope Embedding）：
+- 命令行默认“自动”：配置了 `DASHSCOPE_API_KEY` 就在写完 FTS5 后调用
+  `rag.vector_sync.sync_vector_index()` 增量同步向量；没配密钥则跳过并打印
+  “向量索引：未启用”，不影响 FTS5 入库；
+- `--vectors` 强制同步（缺密钥或接口失败时退出码 1），`--no-vectors` 强制跳过；
+- `ingest_documents()` 函数本身只负责 FTS5，向量同步在 `main()` 里单独调用，
+  便于测试时把两件事分开验证。
 """
 
 from __future__ import annotations
@@ -332,9 +338,20 @@ def _format_summary(summary: dict) -> list[str]:
             f"本次新片段估算 token 数：最少 {tokens['min']}、中位 {tokens['median']}、"
             f"90 分位 {tokens['p90']}、最多 {tokens['max']}（共 {tokens['count']} 块）"
         )
-    lines.append("向量索引：未启用（当前仅写入 SQLite FTS5 关键词索引）")
     lines.append(f"耗时：{summary['elapsed_seconds']} 秒")
     return lines
+
+
+def _format_vector_summary(summary: dict) -> list[str]:
+    return [
+        (
+            f"向量索引：已同步（模型 {summary['embed_model']}，集合 {summary['collection']}）；"
+            f"文档 {summary['docs_found']} 篇中写入 {summary['docs_embedded']}、未变 {summary['docs_unchanged']}、"
+            f"删除 {summary['docs_removed']}；本次写入 {summary['chunks_embedded']} 块、"
+            f"删除 {summary['chunks_removed']} 块；集合现有 {summary['vectors_total']} 条向量"
+        ),
+        f"向量同步耗时：{summary['elapsed_seconds']} 秒",
+    ]
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
@@ -349,8 +366,23 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument(
         "--overlap-tokens", type=int, default=DEFAULT_OVERLAP_TOKENS, help="相邻片段重叠 token 数（默认 70）"
     )
-    parser.add_argument("--rebuild", action="store_true", help="清空 chunks_fts 后全部重建")
+    parser.add_argument("--rebuild", action="store_true", help="清空 chunks_fts（及向量集合）后全部重建")
     parser.add_argument("--batch-id", default=None, help="本次入库批次号；默认按当前 UTC 时间生成")
+    parser.add_argument(
+        "--vectors",
+        dest="vectors",
+        action="store_true",
+        default=None,
+        help="强制同步向量索引（缺 DASHSCOPE_API_KEY 或接口失败时退出码 1）",
+    )
+    parser.add_argument(
+        "--no-vectors",
+        dest="vectors",
+        action="store_false",
+        help="跳过向量索引，只更新 SQLite FTS5",
+    )
+    parser.add_argument("--chroma-dir", default=None, help="向量库目录；默认 SIRNA_CHROMA_DIR 或 chroma_db/")
+    parser.set_defaults(vectors=None)
     args = parser.parse_args(argv)
 
     summary = ingest_documents(
@@ -362,6 +394,33 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         batch_id=args.batch_id,
     )
     for line in _format_summary(summary):
+        print(line)
+
+    # 向量同步：显式 --no-vectors 跳过；显式 --vectors 必须成功；默认有密钥才做
+    if args.vectors is False:
+        print("向量索引：未启用（按 --no-vectors 跳过，仅写入 SQLite FTS5 关键词索引）")
+        return 0
+    from rag.env import get_env  # 局部导入，未安装 python-dotenv 时也能走退化解析
+
+    if args.vectors is None and not get_env("DASHSCOPE_API_KEY"):
+        print("向量索引：未启用（未配置 DASHSCOPE_API_KEY，仅写入 SQLite FTS5 关键词索引）")
+        return 0
+
+    try:
+        from rag.vector_sync import sync_vector_index
+
+        vector_summary = sync_vector_index(
+            db_path=args.db,
+            data_dir=args.data_dir,
+            chroma_dir=args.chroma_dir,
+            rebuild=args.rebuild,
+            max_tokens=args.max_tokens,
+            overlap_tokens=args.overlap_tokens,
+        )
+    except Exception as exc:  # 密钥缺失、接口失败、向量库异常：如实报错并返回非零
+        print(f"向量索引：同步失败（{type(exc).__name__}: {exc}）", file=sys.stderr)
+        return 1
+    for line in _format_vector_summary(vector_summary):
         print(line)
     return 0
 
