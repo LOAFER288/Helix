@@ -6,7 +6,7 @@
 
 ## 当前状态
 
-**阶段 1–3 已完成，且本机已配置真实密钥（`.env`，不入库）：Chroma 向量索引 553 条已用 DashScope `text-embedding-v3` 建成，混合检索与 DeepSeek 带引用问答已实测跑通。10 题冒烟：纯检索（混合召回）库内命中 8/8、库外 0/2（弱相关命中仍会返回，靠模型按提示拒答）；带大模型回答与拒答 10/10。109 项单元测试通过（测试已做密钥隔离，不会调用真实接口）。**
+**阶段 1–3 已完成，且本机已配置真实密钥（`.env`，不入库）：Chroma 向量索引 553 条已用 DashScope `text-embedding-v3` 建成，混合检索与 DeepSeek 带引用问答已实测跑通。10 题冒烟：纯检索（混合召回）库内命中 8/8、库外 0/2（弱相关命中仍会返回，靠模型按提示拒答）；带大模型回答与拒答 10/10。111 项单元测试通过（测试已做密钥隔离，不会调用真实接口）。**
 
 已完成：
 
@@ -22,7 +22,7 @@
 - Streamlit 页面 `app.py`：智能问答（含引用来源、SQL 明细、有用/没用反馈）、管线速查（筛选 + 阶段/递送分布图 + CSV 下载）、试验复盘（状态统计、终止/撤回试验及原因）、系统日志（各表行数、最近问答、SQL 审计、反馈、入库批次）；`APP_PASSWORD` 访问密码
 - 10 题冒烟集与脚本：`evaluation/smoke_10.json`、`evaluation/smoke.py`
 - 制定开发规范与开发日志制度：`docs/开发规范.md`、`docs/开发日志.md`
-- 单元测试 109 项全部通过（数据库与装载 19 项 + 分块/入库/检索 19 项 + 向量化/向量库/同步/LLM/问答/冒烟 32 项 + 路由/SQL/统一入口/页面 39 项）
+- 单元测试 111 项全部通过（数据库与装载 19 项 + 分块/入库/检索 19 项 + 向量化/向量库/同步/LLM/问答/冒烟 32 项 + 路由/SQL/统一入口/页面 41 项）
 
 | 数据 | 实际数量 | 存放位置 | 入库表 |
 |---|---|---|---|
@@ -60,7 +60,7 @@ python scripts/load_data.py
 #    （--no-vectors 只做 FTS5；--vectors 强制同步，缺密钥会失败退出；--rebuild 全量重建）
 python ingest.py
 
-# 4. 跑单元测试（109 项，约 15 秒）
+# 4. 跑单元测试（111 项，约 30 秒）
 python -m unittest discover -s tests -v
 
 # 5. 10 题冒烟：默认只检查检索命中（不需要密钥）；加 --with-llm 调用 DeepSeek 检查回答与引用
@@ -134,7 +134,7 @@ my_agent/
 │   ├── test_database.py      # 19 项 unittest（建表、只读连接、日志、装载、pipeline）
 │   ├── test_rag.py           # 19 项 unittest（分块、查询扩展、增量入库、检索与 RRF）
 │   ├── test_vector_qa.py     # 32 项 unittest（环境、向量化、Chroma、向量同步、LLM、问答、冒烟）
-│   └── test_router_sql_app.py# 39 项 unittest（路由、SQL 模板/校验/执行、统一入口、页面 AppTest）
+│   └── test_router_sql_app.py# 41 项 unittest（路由、SQL 模板/校验/执行、统一入口、页面 AppTest）
 ├── docs/                     # 技术方案、数据清洗报告、管线表说明、开发规范、开发日志
 ├── .env.example              # 环境变量模板（不含真实密钥）
 ├── .gitignore
