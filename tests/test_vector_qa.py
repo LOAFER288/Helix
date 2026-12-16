@@ -28,6 +28,10 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+# 测试隔离：即使本机 .env 里配置了真实密钥，单元测试也不得调用外部接口或写入真实向量库
+os.environ["DASHSCOPE_API_KEY"] = ""
+os.environ["DEEPSEEK_API_KEY"] = ""
+
 import database  # noqa: E402
 import ingest  # noqa: E402
 from rag import env as env_module  # noqa: E402
