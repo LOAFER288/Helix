@@ -6,7 +6,7 @@
 
 ## 当前状态
 
-**阶段 1 已完成（含数据真实性复核）；阶段 2 代码完成、离线验证通过；阶段 3（三路路由 + NL→SQL 只读查库 + Streamlit 四页面）已完成，109 项单元测试通过。真实向量索引与 DeepSeek 回答尚未运行——本机还没有配置 `.env` 密钥（`DASHSCOPE_API_KEY`、`DEEPSEEK_API_KEY`）；不配密钥时，结构化查询类问题（管线、试验清单/统计）可直接在页面使用，文献问答会明确提示缺少密钥。**
+**阶段 1–3 已完成，且本机已配置真实密钥（`.env`，不入库）：Chroma 向量索引 553 条已用 DashScope `text-embedding-v3` 建成，混合检索与 DeepSeek 带引用问答已实测跑通。10 题冒烟：纯检索（混合召回）库内命中 8/8、库外 0/2（弱相关命中仍会返回，靠模型按提示拒答）；带大模型回答与拒答 10/10。109 项单元测试通过（测试已做密钥隔离，不会调用真实接口）。**
 
 已完成：
 
@@ -31,9 +31,9 @@
 | FDA 说明书（openFDA，8 个 siRNA 药物） | 8 份 | `data/regulatory/*.md` | `documents` |
 | 切块索引片段（`ingest.py` 生成） | 553 块（文献 494 + 说明书 59；估算 token 中位 266、最大 500） | SQLite `system_logs.db`（可由脚本重建） | `chunks_fts` |
 | 管线表（人工核对） | 40 行（8 个已获批、32 个在研/历史项目；来源链接 40/40） | `data/pipeline.csv` | `pipeline` |
-| 向量索引（ChromaDB） | 尚未建立：真实向量化需要 `DASHSCOPE_API_KEY`；离线哈希向量演练见开发日志 | `chroma_db/`（不入库，可由脚本重建） | Chroma 集合 `sirna_chunks` |
+| 向量索引（ChromaDB） | 553 条向量（`text-embedding-v3`，1024 维；集合 `sirna_chunks`，全量构建约 220 秒；二次运行会跳过未变文档） | `chroma_db/`（不入库，可由 `python ingest.py --vectors` 重建） | Chroma 集合 `sirna_chunks` |
 
-当前已入库：`trials` 220 行、`documents` 495 行（487 + 8）、`chunks_fts` 553 行、`pipeline` 40 行；`chat_logs` 尚未写入真实问答（单元测试用临时库验证了写入逻辑）。
+当前已入库：`trials` 220 行、`documents` 495 行（487 + 8）、`chunks_fts` 553 行、`pipeline` 40 行、Chroma 553 条向量；`chat_logs` 与 `tool_logs` 已有 2 条真实问答/审计记录（1 条 rag、1 条 hybrid）。
 
 ## 快速开始（当前可运行的数据层与检索层）
 
@@ -44,6 +44,7 @@ cd my_agent
 python -m pip install -r requirements.txt
 
 # 0. 配置密钥：复制 .env.example 为 .env，填写 DASHSCOPE_API_KEY 与 DEEPSEEK_API_KEY
+#    注意：不要把真实密钥写进 .env.example（该模板受 Git 跟踪）；.env 已被 .gitignore 忽略
 #    （不配置也能运行数据层与纯关键词检索，向量化与问答会明确提示缺密钥）
 
 # 1. 重新抓取三类数据（均可重复运行，约 18 秒 / 5 分钟 / 1 分钟）
