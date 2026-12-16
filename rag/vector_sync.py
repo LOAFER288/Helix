@@ -5,7 +5,7 @@
 与 `ingest.py` 的 FTS5 索引并行维护，但互不依赖：
 - 是否重算某篇文档，看 Chroma 里该文档片段的 `content_hash` 是否与当前文件一致，
   以及片段数是否一致；
-- 新文档 → 向量化写入；内容变化 → 先删旧向量再写新向量；文件被删除 → 删除其向量；
+- 增量和重建都先生成并写入新向量，再清理多余片段；仅在来源扫描完整时清理已删除文档；
 - 每篇文档的所有片段拼成一批（按 `batch_size` 分次请求）调用 Embedding 接口，
   减少请求次数；
 - 向量元数据包含 `embed_model`（模型名:维度）。换模型或换维度后，旧向量与新向量
@@ -31,7 +31,6 @@ from rag.chunking import (
 )
 from rag.vector_store import (
     collection_count,
-    collection_doc_hashes,
     delete_document,
     open_collection,
     upsert_chunks,
@@ -57,22 +56,18 @@ def _load_document_meta(db_path: Optional[str]) -> dict[str, dict]:
         conn.close()
 
 
-def _collection_state(collection) -> tuple[dict[str, str], dict[str, int]]:
-    """一次扫描取回：doc_id -> content_hash，以及 doc_id -> 已有片段数。"""
+def _collection_state(collection) -> dict[str, dict[str, str]]:
+    """记录每个片段的哈希，避免多批写入中断后只凭第一条记录判定整篇未变。"""
     data = collection.get(include=["metadatas"])
-    metadatas = data.get("metadatas") or []
-    hashes: dict[str, str] = {}
-    counts: dict[str, int] = {}
-    for meta in metadatas:
+    state: dict[str, dict[str, str]] = {}
+    for chunk_id, meta in zip(data["ids"], data["metadatas"]):
         if not isinstance(meta, dict):
             continue
         doc_id = str(meta.get("doc_id") or "")
         if not doc_id:
             continue
-        counts[doc_id] = counts.get(doc_id, 0) + 1
-        if doc_id not in hashes:
-            hashes[doc_id] = str(meta.get("content_hash") or "")
-    return hashes, counts
+        state.setdefault(doc_id, {})[chunk_id] = str(meta.get("content_hash") or "")
+    return state
 
 
 def _clean_meta(value: Any) -> Any:
@@ -101,11 +96,11 @@ def sync_vector_index(
         db_path / data_dir / chroma_dir / collection_name：路径与集合名，默认按配置。
         embedder：提供 `embed_texts` 与 `identity` 的对象；None 时按 `.env` 创建
             DashScope 客户端，缺密钥会抛 `rag.embed.EmbeddingError`。
-        rebuild：True 时清空集合后全部重写。
+        rebuild：True 时逐篇重写，仍保留尚未成功向量化的文档。
         max_tokens / overlap_tokens：与 FTS5 入库一致的分块参数。
         batch_size：单次向量化请求的文本条数上限（DashScope v3 为 10）。
     返回键：enabled、embed_model、collection、docs_found、docs_embedded、
-        docs_unchanged、docs_removed、chunks_embedded、chunks_removed、
+        skipped_files、docs_unchanged、docs_removed、chunks_embedded、chunks_removed（含覆盖）、
         vectors_total、elapsed_seconds。
     """
     started = time.time()
@@ -117,40 +112,26 @@ def sync_vector_index(
         embedder = create_embedder()
 
     data_root = Path(data_dir) if data_dir is not None and str(data_dir) != "" else REPO_ROOT / "data"
-    docs, _skipped = collect_documents(data_root)
+    docs, skipped = collect_documents(data_root, rebuild=rebuild)
     doc_meta = _load_document_meta(db_path)
     collection = open_collection(path=chroma_dir, name=collection_name, create=True)
 
-    existing_hashes, existing_counts = _collection_state(collection)
-    if rebuild and existing_hashes:
-        all_ids = collection.get(include=["metadatas"]).get("ids") or []
-        if all_ids:
-            collection.delete(ids=all_ids)
-        existing_hashes, existing_counts = {}, {}
+    existing = _collection_state(collection)
 
     embedded = unchanged = removed = 0
     chunks_embedded = chunks_removed = 0
     current_ids = {doc.doc_id for doc in docs}
 
     for doc in docs:
-        previous_hash = existing_hashes.get(doc.doc_id, "")
-        previous_count = existing_counts.get(doc.doc_id, 0)
-        if not rebuild and previous_hash == doc.content_hash and previous_count > 0:
-            # 再核对一次片段数：分块参数改变时也要重写
-            expected_chunks = len(
-                chunk_document(doc.doc_id, doc.body, max_tokens=max_tokens, overlap_tokens=overlap_tokens)
-            )
-            if expected_chunks == previous_count:
-                unchanged += 1
-                continue
-
-        if previous_count:
-            chunks_removed += delete_document(collection, doc.doc_id)
-
+        previous = existing.get(doc.doc_id, {})
         chunks = chunk_document(
             doc.doc_id, doc.body, max_tokens=max_tokens, overlap_tokens=overlap_tokens
         )
         if not chunks:
+            continue
+        expected = {chunk.chunk_id: doc.content_hash for chunk in chunks}
+        if not rebuild and previous == expected:
+            unchanged += 1
             continue
         texts = [build_index_text(doc.title, chunk.section, chunk.text) for chunk in chunks]
         vectors = embedder.embed_texts(texts)
@@ -187,9 +168,15 @@ def sync_vector_index(
                 }
             )
         chunks_embedded += upsert_chunks(collection, records, batch_size=batch_size)
+        # 同编号片段已覆盖，只有缩短文档时才需要额外清理旧片段。
+        stale = previous.keys() - expected.keys()
+        if stale:
+            collection.delete(ids=sorted(stale))
+        chunks_removed += len(previous)
         embedded += 1
 
-    for doc_id in sorted(set(existing_hashes) - current_ids):
+    missing = set() if skipped else existing.keys() - current_ids
+    for doc_id in sorted(missing):
         removed_count = delete_document(collection, doc_id)
         chunks_removed += removed_count
         removed += 1
@@ -199,6 +186,7 @@ def sync_vector_index(
         "embed_model": str(getattr(embedder, "identity", "")),
         "collection": getattr(collection, "name", collection_name or ""),
         "docs_found": len(docs),
+        "skipped_files": len(skipped),
         "docs_embedded": embedded,
         "docs_unchanged": unchanged,
         "docs_removed": removed,

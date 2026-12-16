@@ -15,7 +15,7 @@
    - 首次出现（或上次被删除）→ 写入片段，动作记为 `insert`；
    - 内容哈希变化或索引里查不到该文档的片段 → 先删旧片段再写新片段，记为 `update`；
    - 内容哈希不变且索引里有片段 → 跳过，不产生新日志；
-   - 上次入库过但这次文件已不存在 → 删除其全部片段，记为 `delete`；
+   - 仅在所有来源均扫描成功时，清理确实不存在的文档；扫描有误时暂停删除并拒绝重建；
    - 加 `--rebuild` → 清空 chunks_fts 后全部重写，动作记为 `rebuild`。
 4. 每个片段的索引文本格式为“标题 + Section 行 + 正文”（见 rag/chunking.py），
    写入 `chunks_fts(doc_id, chunk_id, text)`；每个发生变化的文档在 `ingest_log`
@@ -52,8 +52,9 @@ from rag.chunking import (  # noqa: E402
     DEFAULT_OVERLAP_TOKENS,
     build_index_text,
     chunk_document,
+    split_sections,
 )
-from scripts.load_data import iter_markdown_files, parse_front_matter  # noqa: E402
+from scripts.load_data import parse_front_matter  # noqa: E402
 
 SOURCE_DIRS = ("literature", "regulatory")
 
@@ -76,18 +77,31 @@ def _to_text(value: Any) -> str:
     return value.strip() if isinstance(value, str) else str(value).strip()
 
 
-def collect_documents(data_dir: Path) -> tuple[list[SourceDoc], list[str]]:
+class IncompleteScanError(RuntimeError):
+    """数据不完整时阻止破坏性重建。"""
+
+
+def collect_documents(data_dir: Path, *, rebuild: bool = False) -> tuple[list[SourceDoc], list[str]]:
     """扫描 data_dir 下的 literature/ 与 regulatory/，返回 (文档列表, 跳过原因列表)。
 
     - 读取失败、YAML 非法的文件会被跳过并记录原因（打印在 stderr），不阻断其他文件；
     - doc_id 缺失时退回文件名主干（与 scripts/load_data.py 的兜底一致）；
-    - 正文为空（strip 后为空串）的文档跳过；
+    - 缺目录、文件无法读取、无有效正文时，调用方须暂停清理；重建直接报错；
     - 结果按 doc_id 排序，保证每次运行顺序稳定。
     """
     docs: list[SourceDoc] = []
     skipped: list[str] = []
     for subdir in SOURCE_DIRS:
-        for path in iter_markdown_files(data_dir / subdir):
+        directory = data_dir / subdir
+        try:
+            # glob 可能隐藏目录读取错误，不能据此认定原文件全被删除。
+            paths = sorted(p for p in directory.iterdir() if p.suffix.lower() == ".md")
+        except OSError as exc:
+            message = f"无法扫描目录：{directory}（{exc}）"
+            skipped.append(message)
+            print(f"警告：{message}", file=sys.stderr)
+            continue
+        for path in paths:
             try:
                 raw_text = path.read_text(encoding="utf-8-sig")
             except (OSError, UnicodeDecodeError) as exc:
@@ -96,6 +110,9 @@ def collect_documents(data_dir: Path) -> tuple[list[SourceDoc], list[str]]:
                 print(f"警告：{message}", file=sys.stderr)
                 continue
             try:
+                lines = raw_text.splitlines()
+                if lines and lines[0].strip() == "---" and not any(line.strip() == "---" for line in lines[1:]):
+                    raise ValueError("文件头缺少结束标记 ---")
                 meta, body = parse_front_matter(raw_text)
             except Exception as exc:  # yaml.YAMLError 等
                 message = f"front matter 解析失败：{path}（{exc}）"
@@ -103,7 +120,7 @@ def collect_documents(data_dir: Path) -> tuple[list[SourceDoc], list[str]]:
                 print(f"警告：{message}", file=sys.stderr)
                 continue
             body = body.strip()
-            if not body:
+            if not split_sections(body):
                 message = f"正文为空：{path}"
                 skipped.append(message)
                 print(f"警告：{message}", file=sys.stderr)
@@ -124,6 +141,10 @@ def collect_documents(data_dir: Path) -> tuple[list[SourceDoc], list[str]]:
                     content_hash=content_hash,
                 )
             )
+    if skipped:
+        if rebuild:
+            raise IncompleteScanError("来源扫描不完整，已取消重建，请修复上述问题后重试。")
+        print("警告：来源扫描不完整，本次仅处理有效文档，暂停清理已消失的文档。", file=sys.stderr)
     docs.sort(key=lambda d: (d.doc_id, str(d.path)))
     return docs, skipped
 
@@ -178,7 +199,7 @@ def ingest_documents(
         batch_id = "batch-" + datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
 
     database.init_database(db_path)
-    docs, skipped = collect_documents(data_root)
+    docs, skipped = collect_documents(data_root, rebuild=rebuild)
 
     conn = database.connect(db_path)
     try:
@@ -249,9 +270,9 @@ def ingest_documents(
                 (batch_id, doc.doc_id, doc.content_hash, action, len(chunks)),
             )
 
-        # 上次已入库、这次文件已不存在的文档：删除其旧片段并记一笔 delete
+        # 文件读坏时可能连 doc_id 也拿不到，等完整扫描后再清理。
         for doc_id, (old_hash, old_action) in sorted(indexed.items()):
-            if doc_id in current_ids or old_action == "delete":
+            if skipped or doc_id in current_ids or old_action == "delete":
                 continue
             removed_here = counts.get(doc_id, 0)
             if removed_here:
@@ -323,7 +344,7 @@ def _format_summary(summary: dict) -> list[str]:
         f"数据目录：{summary['data_dir']}",
         f"批次号：{summary['batch_id']}",
         (
-            f"扫描文档 {summary['docs_found']} 篇（跳过 {summary['skipped_files']} 篇）："
+            f"扫描文档 {summary['docs_found']} 篇（扫描异常 {summary['skipped_files']} 项）："
             f"新增 {summary['inserted_docs']}、更新 {summary['updated_docs']}、"
             f"重写 {summary['rebuilt_docs']}、未变 {summary['unchanged_docs']}、"
             f"删除 {summary['deleted_docs']}"
@@ -348,7 +369,7 @@ def _format_vector_summary(summary: dict) -> list[str]:
             f"向量索引：已同步（模型 {summary['embed_model']}，集合 {summary['collection']}）；"
             f"文档 {summary['docs_found']} 篇中写入 {summary['docs_embedded']}、未变 {summary['docs_unchanged']}、"
             f"删除 {summary['docs_removed']}；本次写入 {summary['chunks_embedded']} 块、"
-            f"删除 {summary['chunks_removed']} 块；集合现有 {summary['vectors_total']} 条向量"
+            f"替换或删除 {summary['chunks_removed']} 块；集合现有 {summary['vectors_total']} 条向量"
         ),
         f"向量同步耗时：{summary['elapsed_seconds']} 秒",
     ]
@@ -366,7 +387,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument(
         "--overlap-tokens", type=int, default=DEFAULT_OVERLAP_TOKENS, help="相邻片段重叠 token 数（默认 70）"
     )
-    parser.add_argument("--rebuild", action="store_true", help="清空 chunks_fts（及向量集合）后全部重建")
+    parser.add_argument("--rebuild", action="store_true", help="全部重建索引，来源扫描不完整时取消")
     parser.add_argument("--batch-id", default=None, help="本次入库批次号；默认按当前 UTC 时间生成")
     parser.add_argument(
         "--vectors",
@@ -385,26 +406,31 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.set_defaults(vectors=None)
     args = parser.parse_args(argv)
 
-    summary = ingest_documents(
-        db_path=args.db,
-        data_dir=args.data_dir,
-        max_tokens=args.max_tokens,
-        overlap_tokens=args.overlap_tokens,
-        rebuild=args.rebuild,
-        batch_id=args.batch_id,
-    )
+    try:
+        summary = ingest_documents(
+            db_path=args.db,
+            data_dir=args.data_dir,
+            max_tokens=args.max_tokens,
+            overlap_tokens=args.overlap_tokens,
+            rebuild=args.rebuild,
+            batch_id=args.batch_id,
+        )
+    except IncompleteScanError as exc:
+        print(exc, file=sys.stderr)
+        return 1
+    status = 1 if summary["skipped_files"] else 0
     for line in _format_summary(summary):
         print(line)
 
     # 向量同步：显式 --no-vectors 跳过；显式 --vectors 必须成功；默认有密钥才做
     if args.vectors is False:
         print("向量索引：未启用（按 --no-vectors 跳过，仅写入 SQLite FTS5 关键词索引）")
-        return 0
+        return status
     from rag.env import get_env  # 局部导入，未安装 python-dotenv 时也能走退化解析
 
     if args.vectors is None and not get_env("DASHSCOPE_API_KEY"):
         print("向量索引：未启用（未配置 DASHSCOPE_API_KEY，仅写入 SQLite FTS5 关键词索引）")
-        return 0
+        return status
 
     try:
         from rag.vector_sync import sync_vector_index
@@ -422,7 +448,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return 1
     for line in _format_vector_summary(vector_summary):
         print(line)
-    return 0
+    return 1 if vector_summary["skipped_files"] else status
 
 
 if __name__ == "__main__":
