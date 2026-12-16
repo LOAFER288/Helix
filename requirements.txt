@@ -1,12 +1,14 @@
-# 当前阶段（阶段 1–2）实际用到的依赖
-# 数据抓取、数据库、分块与 FTS5 BM25 检索均只用 Python 标准库 + PyYAML
-PyYAML>=6.0
+# 直接依赖（版本为 2026-12-16 实际安装并验证过的版本）
+# 数据抓取、数据库、分块与 FTS5 BM25 检索：标准库 + PyYAML
+PyYAML==6.0.4
 
-# 后续阶段接入向量库、LLM 问答与页面时再追加（尚未安装、尚未使用）：
-# chromadb
-# openai
-# python-dotenv
-# sqlglot
-# streamlit
-# plotly
-# tiktoken
+# 向量化与问答（阶段 2 已接入代码并用单元测试验证；真实调用需 .env 中的密钥）
+chromadb==1.5.9
+openai==3.69.1
+python-dotenv==1.2.4
+requests==2.34.2
+
+# 以下三项为阶段 3（NL→SQL 与 Streamlit 页面）准备，已安装但当前代码尚未导入
+sqlglot==30.40.0
+streamlit==1.68.0
+plotly==7.2.0

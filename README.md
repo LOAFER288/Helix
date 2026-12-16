@@ -6,7 +6,7 @@
 
 ## 当前状态
 
-**阶段 1 已补全（40 行 siRNA 管线表入库）；阶段 2（检索层第一阶段）已完成：495 篇文档已切块（553 块）写入 SQLite FTS5 全文索引，中文问句可做关键词召回（BM25）；向量检索、LLM 问答与网页界面尚未开发。**
+**阶段 1 已完成（含数据真实性复核）；阶段 2 代码已完成、离线验证通过，但真实向量索引与 DeepSeek 回答尚未运行——本机还没有配置 `.env` 密钥（`DASHSCOPE_API_KEY`、`DEEPSEEK_API_KEY`）。当前可稳定使用的是 SQLite FTS5 关键词检索（553 块）与纯关键词问答降级路径；网页界面尚未开发。**
 
 已完成：
 
@@ -15,9 +15,12 @@
 - 建立 SQLite 数据库层（8 张表，含 FTS5 全文索引表）与幂等装载脚本
 - 人工核对并装载 `pipeline` 管线表 40 行（8 个已获批 + 32 个在研/历史项目，每行带来源链接）；口径见 `docs/管线表说明.md`
 - 文档分块与全文索引：`rag/chunking.py`、`ingest.py`，按 `content_hash` 支持增量新增/更新/删除/全量重建
-- 关键词检索：`rag/retrieve.py`，BM25 召回 + 中文领域词表扩展 + RRF 融合接口（向量召回待接入）
+- 关键词检索：`rag/retrieve.py`，BM25 召回 + 中文领域词表扩展 + RRF 融合
+- 向量化与向量库代码：`rag/env.py`、`rag/embed.py`（DashScope `text-embedding-v3`）、`rag/vector_store.py`（ChromaDB）、`rag/vector_sync.py`（按 `content_hash` 增量同步）；`ingest.py` 支持 `--vectors / --no-vectors`
+- 带引用问答链路：`rag/llm.py`（DeepSeek 客户端）、`rag/prompts.py`、`rag/qa.py`（混合检索 → 编号参考资料 → 解析 `[Sn]` 引用 → 写入 `chat_logs`；向量不可用时降级为 BM25 并记录原因）
+- 10 题冒烟集与脚本：`evaluation/smoke_10.json`、`evaluation/smoke.py`
 - 制定开发规范与开发日志制度：`docs/开发规范.md`、`docs/开发日志.md`
-- 单元测试 38 项全部通过（数据库与装载 19 项 + 分块/入库/检索 19 项）
+- 单元测试 70 项全部通过（数据库与装载 19 项 + 分块/入库/检索 19 项 + 向量化/向量库/同步/LLM/问答/冒烟 32 项）
 
 | 数据 | 实际数量 | 存放位置 | 入库表 |
 |---|---|---|---|
@@ -26,16 +29,20 @@
 | FDA 说明书（openFDA，8 个 siRNA 药物） | 8 份 | `data/regulatory/*.md` | `documents` |
 | 切块索引片段（`ingest.py` 生成） | 553 块（文献 494 + 说明书 59；估算 token 中位 266、最大 500） | SQLite `system_logs.db`（可由脚本重建） | `chunks_fts` |
 | 管线表（人工核对） | 40 行（8 个已获批、32 个在研/历史项目；来源链接 40/40） | `data/pipeline.csv` | `pipeline` |
+| 向量索引（ChromaDB） | 尚未建立：真实向量化需要 `DASHSCOPE_API_KEY`；离线哈希向量演练见开发日志 | `chroma_db/`（不入库，可由脚本重建） | Chroma 集合 `sirna_chunks` |
 
-当前已入库：`trials` 220 行、`documents` 495 行（487 + 8）、`chunks_fts` 553 行、`pipeline` 40 行。
+当前已入库：`trials` 220 行、`documents` 495 行（487 + 8）、`chunks_fts` 553 行、`pipeline` 40 行；`chat_logs` 尚未写入真实问答（单元测试用临时库验证了写入逻辑）。
 
 ## 快速开始（当前可运行的数据层与检索层）
 
-环境：Python 3.10+（实测 3.13）；当前阶段只依赖 PyYAML。
+环境：Python 3.10+（实测 3.13）；依赖见 `requirements.txt`（已锁定实际验证版本）。
 
 ```bash
 cd my_agent
 python -m pip install -r requirements.txt
+
+# 0. 配置密钥：复制 .env.example 为 .env，填写 DASHSCOPE_API_KEY 与 DEEPSEEK_API_KEY
+#    （不配置也能运行数据层与纯关键词检索，向量化与问答会明确提示缺密钥）
 
 # 1. 重新抓取三类数据（均可重复运行，约 18 秒 / 5 分钟 / 1 分钟）
 python crawler/fetch_ctgov.py
@@ -46,22 +53,25 @@ python crawler/fetch_labels.py
 python init_db.py
 python scripts/load_data.py
 
-# 3. 切块并写入 FTS5 全文索引（幂等，可反复运行；--rebuild 可全量重建）
+# 3. 切块写入 FTS5；配置了 DASHSCOPE_API_KEY 时同时增量同步 Chroma 向量
+#    （--no-vectors 只做 FTS5；--vectors 强制同步，缺密钥会失败退出；--rebuild 全量重建）
 python ingest.py
 
-# 4. 跑单元测试（38 项）
+# 4. 跑单元测试（70 项）
 python -m unittest discover -s tests -v
+
+# 5. 10 题冒烟：默认只检查检索命中（不需要密钥）；加 --with-llm 调用 DeepSeek 检查回答与引用
+python evaluation/smoke.py
+python evaluation/smoke.py --with-llm
+
+# 6. 命令行问一句（需要 DEEPSEEK_API_KEY；未建向量时自动降级为关键词检索）
+python -m rag.qa "GalNAc 偶联 siRNA 是如何进入肝细胞的？"
 ```
 
-实测 `scripts/load_data.py` 输出：trials 220 条、文献 documents 487 条、监管 documents 8 条、documents 总行数 495、pipeline 40 条；`ingest.py` 首次运行新增 495 篇 / 553 块（0.72 秒），再次运行 495 篇全部“未变”。
-
-当前召回只覆盖关键词（BM25）路径，可用下面命令试一条中文问句：
-
-```bash
-python -c "from rag.retrieve import search_fts; h=search_fts(None, '脱靶效应 种子区', top_k=3); print([(x['doc_id'], x['title'][:45]) for x in h])"
-```
+实测 `scripts/load_data.py` 输出：trials 220 条、文献 documents 487 条、监管 documents 8 条、documents 总行数 495、pipeline 40 条；`ingest.py --no-vectors` 在已有索引上重跑 495 篇全部“未变”（553 块，0.73 秒）。10 题冒烟在“仅 BM25、无密钥”下的实际基线为：知识库内命中 5/8，知识库外正确无命中 1/2（详见开发日志）。
 
 > 文献通道说明：Europe PMC 在当前网络下单次请求需 8–30 秒且多次超时，实际改用 NCBI E-utilities（PubMed 官方接口），产出的 Markdown 与元数据格式不变。
+> 向量阈值说明：Chroma 对任何问句都会返回“最近邻”，`rag/vector_store.py` 默认丢弃余弦相似度低于 0.25 的命中（可通过 `min_similarity` 调整）；真实 Embedding 下这个阈值需要结合冒烟结果再定。
 
 ## 技术与模型分工
 
@@ -69,7 +79,7 @@ python -c "from rag.retrieve import search_fts; h=search_fts(None, '脱靶效应
 |---|---|---|
 | 对话、改写、路由、NL→SQL | DeepSeek `deepseek-chat` | 通过 OpenAI 兼容接口调用，`base_url` 为 `https://api.deepseek.com` |
 | 文本向量化 | DashScope `text-embedding-v3` | DeepSeek 不提供 Embedding 接口，向量化使用 DashScope |
-| 向量库 | ChromaDB | 保存文献片段向量与元数据；`hybrid_search` 已预留 `vector_hits` 融合接口，待接入与实测 |
+| 向量库 | ChromaDB | 保存片段向量与元数据（集合 `sirna_chunks`，余弦距离）；增量同步与相似度阈值已实现，真实索引待配置密钥后建立 |
 | 关系库 / 全文检索 | SQLite + FTS5 | 保存试验、管线、文档元数据、日志；FTS5 已用于 BM25 关键词召回（553 块） |
 | Web 界面 | Streamlit | 四个页面：智能问答、管线速查、试验复盘、系统日志（尚未开发） |
 | 部署 | 阿里云 ECS | 2 核 2 GB，Ubuntu，systemd 或 nohup 守护进程 |
@@ -91,21 +101,32 @@ my_agent/
 │   └── cleaning_*.json       # 三类数据的抓取与清洗统计
 ├── database.py               # SQLite 连接、建表、日志写入函数
 ├── init_db.py                # 初始化 8 张表
-├── ingest.py                 # 文档切块并增量写入 FTS5 全文索引
+├── ingest.py                 # 文档切块并增量写入 FTS5；配置密钥时同步 Chroma 向量
 ├── rag/
 │   ├── chunking.py           # 按章节/段落分块（估算 token、重叠、标题前缀）
-│   └── retrieve.py           # FTS5 BM25 召回、中文词表扩展、RRF 融合与混合检索
+│   ├── retrieve.py           # FTS5 BM25 召回、中文词表扩展、RRF 融合与混合检索
+│   ├── env.py                # 读取 .env / 环境变量
+│   ├── embed.py              # DashScope text-embedding-v3 客户端（含测试用哈希向量）
+│   ├── vector_store.py       # ChromaDB 集合读写、相似检索与阈值过滤
+│   ├── vector_sync.py        # 片段向量化并增量同步（新增/更新/删除/重建）
+│   ├── llm.py                # DeepSeek 对话客户端
+│   ├── prompts.py            # 带引用问答提示词
+│   └── qa.py                 # 混合检索 → 带引用回答 → 写 chat_logs（可命令行运行）
+├── evaluation/
+│   ├── smoke_10.json         # 10 题冒烟集（8 题库内 + 2 题库外）
+│   └── smoke.py              # 冒烟脚本（默认仅检索；--with-llm 调模型）
 ├── scripts/load_data.py      # 幂等装载 trials.json、Markdown 文档与 pipeline.csv
 ├── tests/
 │   ├── test_database.py      # 19 项 unittest（建表、只读连接、日志、装载、pipeline）
-│   └── test_rag.py           # 19 项 unittest（分块、查询扩展、增量入库、检索与 RRF）
+│   ├── test_rag.py           # 19 项 unittest（分块、查询扩展、增量入库、检索与 RRF）
+│   └── test_vector_qa.py     # 32 项 unittest（环境、向量化、Chroma、向量同步、LLM、问答、冒烟）
 ├── docs/                     # 技术方案、数据清洗报告、管线表说明、开发规范、开发日志
 ├── .env.example              # 环境变量模板（不含真实密钥）
 ├── .gitignore
 └── requirements.txt
 ```
 
-规划中（尚未创建）：`rag/` 中的检索问答与 SQL Agent 模块、`evaluation/`、`app.py`。
+规划中（尚未创建）：`rag/router.py`、`rag/sql_agent.py`、`app.py`（Streamlit 四个页面）、`evaluation/` 的正式评测集。
 
 ## 文档
 
