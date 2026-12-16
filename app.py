@@ -35,6 +35,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 import database  # noqa: E402
+import ui_style  # noqa: E402
 from rag.env import get_env  # noqa: E402
 
 ALL = "全部"
@@ -294,7 +295,14 @@ def _render_table(rows: list[dict], columns: list[tuple[str, str]], key: str) ->
     st.dataframe(data, width="stretch", hide_index=True, key=key)
 
 
-def _bar_chart(pairs: list[tuple[str, int]], x_title: str, y_title: str, key: str) -> None:
+def _bar_chart(
+    pairs: list[tuple[str, int]],
+    x_title: str,
+    y_title: str,
+    key: str,
+    semantic: bool = False,
+) -> None:
+    """横向柱状图：semantic=True 时按阶段语义配色，否则用统一主色渐变。"""
     if not pairs:
         st.info("暂无数据可画图。")
         return
@@ -303,15 +311,34 @@ def _bar_chart(pairs: list[tuple[str, int]], x_title: str, y_title: str, key: st
 
         labels = [str(label) for label, _ in pairs]
         values = [int(value) for _, value in pairs]
+        if semantic:
+            colors = [ui_style.PHASE_COLORS.get(label, ui_style.PRIMARY) for label in labels]
+        else:
+            colors = [ui_style.BAR_PALETTE[i % len(ui_style.BAR_PALETTE)] for i in range(len(labels))]
         figure = go.Figure(
-            data=[go.Bar(x=labels, y=values, text=values, textposition="auto", marker_color="#2f6f8f")]
+            data=[
+                go.Bar(
+                    x=labels,
+                    y=values,
+                    text=values,
+                    textposition="outside",
+                    cliponaxis=False,
+                    marker=dict(color=colors, line=dict(color="#ffffff", width=0.5)),
+                    textfont=dict(color=ui_style.INK, size=12),
+                    hovertemplate="%{x}<br>数量：%{y}<extra></extra>",
+                )
+            ]
         )
         figure.update_layout(
-            margin=dict(l=10, r=10, t=30, b=10),
-            height=320,
+            margin=dict(l=16, r=16, t=26, b=60),
+            height=330,
             xaxis_title=x_title,
             yaxis_title=y_title,
             showlegend=False,
+            plot_bgcolor="rgba(0,0,0,0)",
+            paper_bgcolor="rgba(0,0,0,0)",
+            xaxis=dict(tickangle=-30, tickfont=dict(size=11, color=ui_style.MUTED), title_font=dict(size=12, color=ui_style.MUTED)),
+            yaxis=dict(gridcolor="#eef2f3", zeroline=False, tickfont=dict(size=11, color=ui_style.MUTED), title_font=dict(size=12, color=ui_style.MUTED)),
         )
         st.plotly_chart(figure, width="stretch", key=key)
     except Exception as exc:  # plotly 未安装时退化为表格
@@ -389,16 +416,17 @@ def _render_qa_pair(pair: dict, index: int) -> None:
     route = result.get("route", "rag")
     route_label = {"rag": "文献问答", "sql": "结构化查询（SQL）", "hybrid": "混合：SQL + 文献解释"}.get(route, route)
     routing = result.get("routing", {})
-    badges = [f"路线：{route_label}"]
+    badge_items: list[tuple[str, str]] = [(f"路线：{route_label}", "badge-route")]
     if routing.get("method"):
-        badges.append(f"判定：{routing['method']}")
+        badge_items.append((f"判定：{routing['method']}", "badge-method"))
     if result.get("template") and result.get("template") != "llm_generated":
-        badges.append(f"模板：{result['template']}")
+        badge_items.append((f"模板：{result['template']}", "badge-method"))
     if result.get("used_llm"):
-        badges.append("模型：DeepSeek")
+        badge_items.append(("模型：DeepSeek", "badge-model"))
     elif result.get("ok"):
-        badges.append("未调用大模型")
-    st.caption("｜".join(badges) + f"｜耗时 {result.get('latency_ms', 0)} ms")
+        badge_items.append(("未调用大模型", "badge-ok"))
+    badge_items.append((f"耗时 {result.get('latency_ms', 0)} ms", "badge-latency"))
+    ui_style.render_badges(badge_items)
 
     if result.get("ok"):
         st.markdown(result.get("answer", ""))
@@ -435,18 +463,34 @@ def _render_qa_pair(pair: dict, index: int) -> None:
                 st.rerun()
 
 
+EXAMPLE_QUESTIONS = [
+    "已获批的 siRNA 药物有哪些？",
+    "靶向 LPA 的在研管线有哪些？",
+    "哪些 siRNA 临床试验被终止了，原因是什么？",
+    "GalNAc-siRNA 的肝毒性机制是什么？",
+]
+
+
 def render_qa_tab() -> None:
     st.subheader("智能问答")
     st.caption(
         "系统会自动判断问题该查数据库还是查文献：清单/统计类问题查 SQLite（稳定、可核对），"
         "机制/证据类问题检索文献与说明书并标注 [S1] 来源；需要“清单 + 原因解释”时两者都做。"
     )
-    st.caption("示例：已获批的 siRNA 药物有哪些？ / 靶向 LPA 的在研管线有哪些？ / 哪些 siRNA 临床试验被终止了，可能的原因是什么？ / GalNAc-siRNA 的肝毒性机制是什么？")
 
     if "qa_messages" not in st.session_state:
         st.session_state["qa_messages"] = []
     if "qa_session_id" not in st.session_state:
         st.session_state["qa_session_id"] = "web-" + datetime.now().strftime("%Y%m%d-%H%M%S")
+
+    # 示例问题快捷按钮：点击后把问题填进输入框（通过 session_state 传递，兼容 AppTest）
+    st.caption("可以试试这些示例问题（点击填入）：")
+    chip_cols = st.columns(len(EXAMPLE_QUESTIONS))
+    for col, question in zip(chip_cols, EXAMPLE_QUESTIONS):
+        with col:
+            if st.button(question, key=f"example_{EXAMPLE_QUESTIONS.index(question)}", width="stretch"):
+                st.session_state["qa_input"] = question
+                st.rerun()
 
     with st.form("qa_form", clear_on_submit=True):
         query = st.text_input("请输入问题", placeholder="例如：已获批的 siRNA 药物有哪些？", key="qa_input")
@@ -513,7 +557,13 @@ def render_pipeline_tab(db_path: Optional[str]) -> None:
     left, right = st.columns(2)
     with left:
         st.caption("最高阶段分布（当前筛选结果）")
-        _bar_chart(table_counts(filtered, "highest_phase", order=PHASE_ORDER), "最高阶段", "药物数", key="chart_pipeline_phase")
+        _bar_chart(
+            table_counts(filtered, "highest_phase", order=PHASE_ORDER),
+            "最高阶段",
+            "药物数",
+            key="chart_pipeline_phase",
+            semantic=True,
+        )
     with right:
         st.caption("递送系统分布（当前筛选结果）")
         _bar_chart(table_counts(filtered, "delivery_system", top=8), "递送系统", "药物数", key="chart_pipeline_delivery")
@@ -705,9 +755,20 @@ def render_logs_tab(db_path: Optional[str]) -> None:
 
 
 def main() -> None:
-    st.set_page_config(page_title="小核酸药物研发知识库与管线追踪助手", layout="wide")
-    st.title("小核酸药物研发知识库与管线追踪助手")
-    st.caption("课程项目演示｜数据来源：NCBI PubMed、ClinicalTrials.gov、openFDA｜回答仅用于研发信息检索与整理，不构成疗效或用药建议。")
+    st.set_page_config(
+        page_title="小核酸药物研发知识库与管线追踪助手",
+        page_icon="🧬",
+        layout="wide",
+    )
+    ui_style.apply_theme()
+    ui_style.render_hero(
+        title="小核酸药物研发知识库与管线追踪助手",
+        description=(
+            "融合文献检索与结构化数据查询：清单/统计类问题直达数据库，机制/证据类问题检索文献并标注来源，"
+            "复杂问题两者结合。数据来自公开来源并经过人工核对，回答可追溯。"
+        ),
+        tags=["课程项目演示", "NCBI PubMed", "ClinicalTrials.gov", "openFDA", "DeepSeek + DashScope"],
+    )
 
     if not _require_password():
         return
@@ -724,6 +785,11 @@ def main() -> None:
         render_trials_tab(db_path)
     with tab_logs:
         render_logs_tab(db_path)
+
+    ui_style.render_footer(
+        "数据来源：NCBI PubMed、ClinicalTrials.gov、openFDA。回答仅用于研发信息检索与整理，"
+        "不构成疗效或用药建议。"
+    )
 
 
 if __name__ == "__main__":

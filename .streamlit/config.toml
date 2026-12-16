@@ -1,0 +1,12 @@
+# Streamlit 全局主题（专业克制的科研青蓝配色）
+# 说明：这里只控制浏览器标签标题栏之外的基础外观；细粒度样式在 app_style.py 中注入。
+[theme]
+primaryColor = "#0e7c86"
+backgroundColor = "#ffffff"
+secondaryBackgroundColor = "#f3f7f8"
+textColor = "#1c2b30"
+font = "sans serif"
+
+# 不上传匿名使用统计
+[browser]
+gatherUsageStats = false
