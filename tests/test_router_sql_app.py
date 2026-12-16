@@ -592,8 +592,16 @@ class AppTestTests(SqlFixture):
         super().setUp()
         # 整个测试期间都要保持环境变量生效（AppTest 的每次 rerun 都会重新读环境变量）
         self._env_patch = mock.patch.dict(
-            os.environ, {"SIRNA_DB_PATH": self.db_path, "APP_PASSWORD": ""}, clear=False
+            os.environ, {"SIRNA_DB_PATH": self.db_path, "APP_PASSWORD": "", "ADMIN_PASSWORD": "",
+                         "ALLOW_LOCAL_DEMO": "1"}, clear=False
         )
+        import streamlit as st
+        original_option = st.get_option
+        address = mock.patch.object(
+            st, "get_option", side_effect=lambda key: "127.0.0.1" if key == "server.address" else original_option(key)
+        )
+        address.start()
+        self.addCleanup(address.stop)
         self._env_patch.start()
         self.addCleanup(self._env_patch.stop)
 
@@ -608,10 +616,11 @@ class AppTestTests(SqlFixture):
     def test_app_renders_and_answers_sql_question_with_feedback(self):
         at = self._run_app({"SIRNA_DB_PATH": self.db_path, "APP_PASSWORD": ""})
         self.assertEqual(list(at.exception), [])
-        self.assertEqual([t.label for t in at.tabs], ["智能问答", "管线速查", "试验复盘", "系统日志"])
+        self.assertEqual([t.label for t in at.tabs], ["智能问答", "管线速查", "试验复盘"])
         metrics = {m.label: m.value for m in at.metric}
         self.assertEqual(metrics["试验总数"], "4")
-        self.assertEqual(metrics["管线记录"], "5")
+        self.assertNotIn("问答日志", metrics)
+        self.assertTrue(any("共 5 条" in c.value for c in at.caption))
         self.assertEqual(metrics["已终止 + 已撤回"], "2")
 
         at.text_input(key="qa_input").set_value("已获批的 siRNA 药物有哪些？")
@@ -653,6 +662,26 @@ class AppTestTests(SqlFixture):
         self.assertEqual(len(history_expanders), 1)
         self.assertIn("历史问答（1 条", history_expanders[0].label)
 
+    def test_denies_missing_or_example_password_and_shared_admin(self):
+        for password, admin in [("", ""), ("change-me", ""), ("same", "same")]:
+            at = self._run_app({"APP_PASSWORD": password, "ADMIN_PASSWORD": admin, "ALLOW_LOCAL_DEMO": "0"})
+            self.assertFalse(at.exception)
+            self.assertTrue(at.error)
+            self.assertFalse(at.tabs)
+
+    def test_admin_can_log_out_and_return_as_user(self):
+        at = self._run_app({"APP_PASSWORD": "访问密码", "ADMIN_PASSWORD": "管理员密码"})
+        for password, is_admin in [("管理员密码", True), ("访问密码", False)]:
+            at.text_input(key="login_password").set_value(password)
+            next(b for b in at.button if b.label == "进入系统").click().run()
+            self.assertFalse(at.exception)
+            self.assertEqual("系统日志" in [t.label for t in at.tabs], is_admin)
+            self.assertEqual(any(m.label == "问答日志" for m in at.metric), is_admin)
+            at.button(key="logout").click().run()
+            self.assertFalse(at.exception)
+            self.assertFalse(at.tabs)
+            self.assertNotIn("qa_messages", at.session_state)
+
     def test_password_gate(self):
         at = self._run_app({"SIRNA_DB_PATH": self.db_path, "APP_PASSWORD": "secret-123"})
         self.assertEqual(list(at.exception), [])
@@ -671,7 +700,7 @@ class AppTestTests(SqlFixture):
         login_button.click()
         at.run()
         self.assertEqual(list(at.exception), [])
-        self.assertEqual([t.label for t in at.tabs], ["智能问答", "管线速查", "试验复盘", "系统日志"])
+        self.assertEqual([t.label for t in at.tabs], ["智能问答", "管线速查", "试验复盘"])
 
 
 if __name__ == "__main__":

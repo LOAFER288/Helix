@@ -5,8 +5,7 @@
 运行（仓库根目录）：
     streamlit run app.py
 
-访问控制：在 `.env` 设置 `APP_PASSWORD` 后需要输入密码才能进入；未设置时页面可用但会
-显示“无密码保护”的警告（仅建议本地演示）。
+默认需配置 APP_PASSWORD，独立的 ADMIN_PASSWORD 才能查看日志。
 
 四个页签：
 1. 智能问答：调用 `rag.agent.answer_query`，显示路由、回答、来源编号与链接、SQL，
@@ -20,6 +19,7 @@
 from __future__ import annotations
 
 import csv
+import hmac
 import io
 import json
 import sqlite3
@@ -259,22 +259,39 @@ def _check_database() -> bool:
     return True
 
 
+def _logout() -> None:
+    st.session_state.clear()
+
+
 def _require_password() -> bool:
-    """访问密码校验；未配置 APP_PASSWORD 时允许进入但显示警告。"""
+    """登录后仅保存当前会话的角色，未配置有效密码时默认关闭访问。"""
     expected = get_env("APP_PASSWORD")
-    if not expected:
-        st.warning("未配置 APP_PASSWORD：当前页面没有密码保护，仅建议本地演示；部署前请在 `.env` 中设置访问密码。")
-        return True
-    if st.session_state.get("authed"):
+    admin = get_env("ADMIN_PASSWORD")
+    if expected in ("", "change-me"):
+        if get_env("ALLOW_LOCAL_DEMO") == "1" and st.get_option("server.address") == "127.0.0.1":
+            st.warning("本机免密码演示，仅开放普通用户功能。请勿通过代理对外发布。")
+            st.session_state["access_role"] = "demo"
+            return True
+        st.error("请在 .env 中设置独立的 APP_PASSWORD，替换示例密码后重启服务。")
+        return False
+    if admin and (admin == expected or admin == "change-me"):
+        st.error("管理员密码必须单独设置。请修改或清空 ADMIN_PASSWORD 后重启服务。")
+        return False
+    role = st.session_state.get("access_role")
+    if role == "user" or (role == "admin" and admin):
+        st.sidebar.caption("管理员" if role == "admin" else "普通用户")
+        st.sidebar.button("退出登录", key="logout", on_click=_logout)
         return True
     st.subheader("访问验证")
     st.caption("请输入访问密码后使用系统。")
-    with st.form("login_form"):
+    with st.form("login_form", clear_on_submit=True):
         password = st.text_input("访问密码", type="password", key="login_password")
         submitted = st.form_submit_button("进入系统")
     if submitted:
-        if password == expected:
-            st.session_state["authed"] = True
+        is_user = hmac.compare_digest(password.encode(), expected.encode())
+        is_admin = bool(admin) and hmac.compare_digest(password.encode(), admin.encode())
+        if is_user or is_admin:
+            st.session_state["access_role"] = "admin" if is_admin else "user"
             st.rerun()
         else:
             st.error("密码不正确，请重试。")
@@ -540,7 +557,8 @@ def render_pipeline_tab(db_path: Optional[str]) -> None:
         st.info("pipeline 表为空，请先运行 `python scripts/load_data.py`。")
         return
 
-    st.caption(f"共 {len(rows)} 条人工核对的 siRNA 药物管线记录（已获批 8 个 + 在研/历史项目）。筛选在本地对查询结果进行，不改动数据库。")
+    approved = sum(row.get("status") == "Approved" for row in rows)
+    st.caption(f"共 {len(rows)} 条人工核对的 siRNA 药物管线记录，其中已获批 {approved} 个。筛选不会改动数据库。")
     phases = sorted({row.get("highest_phase") or "（空）" for row in rows}, key=lambda p: PHASE_ORDER.index(p) if p in PHASE_ORDER else 99)
     statuses = sorted({row.get("status") or "（空）" for row in rows})
     col1, col2, col3 = st.columns([1, 1, 2])
@@ -776,15 +794,18 @@ def main() -> None:
         return
 
     db_path = _db_path()
-    tab_qa, tab_pipeline, tab_trials, tab_logs = st.tabs(["智能问答", "管线速查", "试验复盘", "系统日志"])
+    is_admin = st.session_state.get("access_role") == "admin"
+    labels = ["智能问答", "管线速查", "试验复盘"]
+    tab_qa, tab_pipeline, tab_trials, *extra = st.tabs(labels + (["系统日志"] if is_admin else []))
     with tab_qa:
         render_qa_tab()
     with tab_pipeline:
         render_pipeline_tab(db_path)
     with tab_trials:
         render_trials_tab(db_path)
-    with tab_logs:
-        render_logs_tab(db_path)
+    if is_admin:
+        with extra[0]:
+            render_logs_tab(db_path)
 
     ui_style.render_footer(
         "数据来源：NCBI PubMed、ClinicalTrials.gov、openFDA。回答仅用于研发信息检索与整理，"
