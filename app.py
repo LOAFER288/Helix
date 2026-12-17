@@ -536,7 +536,7 @@ def _examples() -> None:
         for i in (0, 2):
             for j, col in enumerate(st.columns(2), start=i):
                 question = EXAMPLE_QUESTIONS[j]
-                col.button(question, key=f"example_{j}", width="stretch", icon=f":material/{icons[j]}:",
+                col.button(question, key=f"example_{j}", width="stretch", wrap=True, icon=f":material/{icons[j]}:",
                            on_click=_choose_example, args=(question,))
 
 
@@ -557,7 +557,7 @@ def render_qa_tab() -> None:
             with st.container(horizontal=True, vertical_alignment="center", wrap=False, gap="small"):
                 query = st.text_input("请输入问题", key="qa_input", icon=":material/search:",
                                       label_visibility="collapsed",
-                                      placeholder="继续追问，或输入新问题" if active else "输入问题、药物名或靶点…")
+                                      placeholder="继续追问，或输入新问题" if active else "输入药物名、靶点或问题")
                 submitted = st.form_submit_button("提问", type="primary", icon=":material/arrow_upward:",
                                                   icon_position="right", wrap=False)
 

@@ -174,4 +174,8 @@
     .stApp [data-testid="stTabs"] [role="tablist"] {gap:6px}
     .st-key-ask_hero, .cover {background-image:linear-gradient(115deg,#e5f8f1,#cef1ec)}
     .stApp .st-key-examples button::after {display:none}
+    .stApp :is(.st-key-ask_compact,.st-key-ask_hero) [data-testid="stFormSubmitButton"] [data-testid="stIconMaterial"] {display:none}
+    .stApp :is(.st-key-ask_compact,.st-key-ask_hero) [data-testid="stFormSubmitButton"] button {width:54px;min-width:54px;padding:0}
+    .stApp :is(.st-key-ask_compact,.st-key-ask_hero) button span:has(> [data-testid="stIconMaterial"]) {display:none}
+    .stApp .st-key-qa_input input::placeholder {font-size:13px}
 }
