@@ -267,49 +267,63 @@ def _require_password() -> bool:
     """登录后仅保存当前会话的角色，未配置有效密码时默认关闭访问。"""
     expected = get_env("APP_PASSWORD")
     admin = get_env("ADMIN_PASSWORD")
-    if expected in ("", "change-me"):
-        if get_env("ALLOW_LOCAL_DEMO") == "1" and st.get_option("server.address") == "127.0.0.1":
-            st.warning("本机免密码演示，仅开放普通用户功能。请勿通过代理对外发布。")
-            st.session_state["access_role"] = "demo"
-            return True
-        st.error("请在 .env 中设置独立的 APP_PASSWORD，替换示例密码后重启服务。")
-        return False
-    if admin and (admin == expected or admin == "change-me"):
-        st.error("管理员密码必须单独设置。请修改或清空 ADMIN_PASSWORD 后重启服务。")
-        return False
-    role = st.session_state.get("access_role")
-    if role == "user" or (role == "admin" and admin):
-        st.sidebar.caption("管理员" if role == "admin" else "普通用户")
-        st.sidebar.button("退出登录", key="logout", on_click=_logout)
+    missing = expected in ("", "change-me")
+    if missing and get_env("ALLOW_LOCAL_DEMO") == "1" and st.get_option("server.address") == "127.0.0.1":
+        st.session_state["access_role"] = "demo"
         return True
-    st.subheader("访问验证")
-    st.caption("请输入访问密码后使用系统。")
-    with st.form("login_form", clear_on_submit=True):
-        password = st.text_input("访问密码", type="password", key="login_password")
-        submitted = st.form_submit_button("进入系统")
-    if submitted:
-        is_user = hmac.compare_digest(password.encode(), expected.encode())
-        is_admin = bool(admin) and hmac.compare_digest(password.encode(), admin.encode())
-        if is_user or is_admin:
-            st.session_state["access_role"] = "admin" if is_admin else "user"
-            st.rerun()
-        else:
-            st.error("密码不正确，请重试。")
+    invalid_admin = admin and (admin == expected or admin == "change-me")
+    role = st.session_state.get("access_role")
+    if not missing and not invalid_admin and (role == "user" or (role == "admin" and admin)):
+        return True
+
+    with st.container(key="login_panel", gap=None):
+        left, right = st.columns([1.15, 1], gap=None, vertical_alignment="center")
+        with left:
+            ui_style.login_art()
+        with right, st.container(key="login_content"):
+            st.subheader("访问验证", anchor=False)
+            if missing or invalid_admin:
+                if missing:
+                    st.error("请在 .env 中设置独立的 APP_PASSWORD，替换示例密码后重启服务。")
+                else:
+                    st.error("管理员密码必须单独设置。请修改或清空 ADMIN_PASSWORD 后重启服务。")
+                return False
+            st.caption("输入访问密码，进入你的研究工作台。")
+            with st.form("login_form", clear_on_submit=True, border=False):
+                password = st.text_input("访问密码", type="password", key="login_password",
+                                         placeholder="请输入访问密码", icon=":material/lock:")
+                submitted = st.form_submit_button("进入系统", type="primary", width="stretch",
+                                                  icon=":material/arrow_forward:", icon_position="right")
+            if submitted:
+                is_user = hmac.compare_digest(password.encode(), expected.encode())
+                is_admin = bool(admin) and hmac.compare_digest(password.encode(), admin.encode())
+                if is_user or is_admin:
+                    st.session_state["access_role"] = "admin" if is_admin else "user"
+                    st.rerun()
+                else:
+                    st.error("密码不正确，请重试。")
+            st.caption("如需访问权限，请联系项目管理员。")
     return False
 
 
 def _render_table(rows: list[dict], columns: list[tuple[str, str]], key: str) -> None:
+    """首列固定，来源以可点击的短链接显示，下载仍使用原始字段。"""
     if not rows:
-        st.info("没有符合条件的记录。")
+        st.info("没有符合条件的记录。请调整关键词或重置筛选。")
         return
-    data = [
-        {
-            label: ("" if row.get(key_name) is None else str(row.get(key_name)))
-            for key_name, label in columns
-        }
-        for row in rows
-    ]
-    st.dataframe(data, width="stretch", hide_index=True, key=key)
+    data = [{label: row.get(field) for field, label in columns} for row in rows]
+    column_config = {}
+    for field, label in columns:
+        if field in ("url", "source_url"):
+            column_config[label] = st.column_config.LinkColumn(label, display_text="查看 ↗", width=92)
+        elif field in ("drug_name", "nct_id"):
+            column_config[label] = st.column_config.TextColumn(label, pinned=True, width=142)
+        elif field in ("why_stopped", "title", "indications"):
+            column_config[label] = st.column_config.TextColumn(label, width=270)
+        elif field in ("approved_year", "enrollment"):
+            column_config[label] = st.column_config.NumberColumn(label, format="%d", width=96)
+    st.dataframe(data, width="stretch", hide_index=True, key=key, row_height=40,
+                 column_config=column_config, placeholder="—")
 
 
 def _bar_chart(
@@ -319,48 +333,41 @@ def _bar_chart(
     key: str,
     semantic: bool = False,
 ) -> None:
-    """横向柱状图：semantic=True 时按阶段语义配色，否则用统一主色渐变。"""
-    if not pairs:
-        st.info("暂无数据可画图。")
-        return
-    try:
-        import plotly.graph_objects as go
+    """水平条形图直接标数。短标签适应手机，悬停可看各项占比。"""
+    with st.container(key=key + "_card", border=True):
+        st.markdown(f"**{x_title}**")
+        if not pairs:
+            st.caption("当前没有可统计的记录。")
+            return
+        try:
+            import plotly.graph_objects as go
+        except ImportError:
+            st.table([{x_title: name, y_title: value} for name, value in pairs])
+            return
 
-        labels = [str(label) for label, _ in pairs]
-        values = [int(value) for _, value in pairs]
-        if semantic:
-            colors = [ui_style.PHASE_COLORS.get(label, ui_style.PRIMARY) for label in labels]
-        else:
-            colors = [ui_style.BAR_PALETTE[i % len(ui_style.BAR_PALETTE)] for i in range(len(labels))]
-        figure = go.Figure(
-            data=[
-                go.Bar(
-                    x=labels,
-                    y=values,
-                    text=values,
-                    textposition="outside",
-                    cliponaxis=False,
-                    marker=dict(color=colors, line=dict(color="#ffffff", width=0.5)),
-                    textfont=dict(color=ui_style.INK, size=12),
-                    hovertemplate="%{x}<br>数量：%{y}<extra></extra>",
-                )
-            ]
-        )
+        labels = [label for label, _ in pairs]
+        values = [count for _, count in pairs]
+        total = sum(values)
+        palette = ["#00685E", "#008778", "#21A493", "#57BFAF", "#8CCFC5"]
+        colors = [palette[min(i, len(palette) - 1)] for i in range(len(labels))] if semantic else "#008777"
+        figure = go.Figure(go.Bar(
+            y=labels, x=values, orientation="h", marker_color=colors,
+            text=values, textposition="outside", cliponaxis=False, constraintext="none",
+            textfont=dict(color="#153C3A", size=12), width=min(.52, .065 * len(labels)),
+            customdata=[count / total if total else 0 for count in values],
+            hovertemplate="<b>%{y}</b><br>" + y_title + " %{x} · %{customdata:.1%}<extra></extra>",
+        ))
         figure.update_layout(
-            margin=dict(l=16, r=16, t=26, b=60),
-            height=330,
-            xaxis_title=x_title,
-            yaxis_title=y_title,
-            showlegend=False,
-            plot_bgcolor="rgba(0,0,0,0)",
-            paper_bgcolor="rgba(0,0,0,0)",
-            xaxis=dict(tickangle=-30, tickfont=dict(size=11, color=ui_style.MUTED), title_font=dict(size=12, color=ui_style.MUTED)),
-            yaxis=dict(gridcolor="#eef2f3", zeroline=False, tickfont=dict(size=11, color=ui_style.MUTED), title_font=dict(size=12, color=ui_style.MUTED)),
+            height=max(252, 24 * len(labels) + 12), margin=dict(l=0, r=36, t=4, b=4),
+            showlegend=False, plot_bgcolor="white", paper_bgcolor="white",
+            font=dict(family="Segoe UI, Microsoft YaHei, sans-serif", color="#405E59"),
+            barcornerradius=5,
+            xaxis=dict(visible=False, fixedrange=True, range=[0, max(values) or 1]),
+            yaxis=dict(type="category", autorange="reversed", automargin=True, fixedrange=True,
+                       showgrid=False, tickfont=dict(size=12), ticklabelstandoff=8),
         )
-        st.plotly_chart(figure, width="stretch", key=key)
-    except Exception as exc:  # plotly 未安装时退化为表格
-        st.caption(f"图表组件不可用（{type(exc).__name__}），以下为数据明细：")
-        st.table([{"分类": label, "数量": value} for label, value in pairs])
+        st.plotly_chart(figure, width="stretch", key=key, theme=None,
+                        config={"displayModeBar": False, "scrollZoom": False})
 
 
 def _show_sources(sources: list[dict]) -> None:
@@ -441,20 +448,20 @@ def _render_qa_pair(pair: dict, index: int) -> None:
     route = result.get("route", "rag")
     route_label = {"rag": "文献问答", "sql": "结构化查询（SQL）", "hybrid": "混合：SQL + 文献解释"}.get(route, route)
     routing = result.get("routing", {})
-    badge_items: list[tuple[str, str]] = [(f"路线：{route_label}", "badge-route")]
-    if routing.get("method"):
-        badge_items.append((f"判定：{routing['method']}", "badge-method"))
-    if result.get("template") and result.get("template") != "llm_generated":
-        badge_items.append((f"模板：{result['template']}", "badge-method"))
+    badge_items = [("待补充信息" if routing.get("method") == "clarify" else route_label, "route")]
+    if result.get("sources"):
+        badge_items.append((f"{len(result['sources'])} 条来源", "source"))
     if result.get("used_llm"):
-        badge_items.append(("模型：DeepSeek", "badge-model"))
-    elif result.get("ok"):
-        badge_items.append(("未调用大模型", "badge-ok"))
-    badge_items.append((f"耗时 {result.get('latency_ms', 0)} ms", "badge-latency"))
+        badge_items.append(("DeepSeek", "model"))
+    badge_items.append((f"{result.get('latency_ms', 0) / 1000:.2f} 秒", "latency"))
     ui_style.render_badges(badge_items)
 
     if result.get("ok"):
-        st.markdown(result.get("answer", ""))
+        # SQL 已在可展开的明细中提供，正文保留结论和数据表。
+        answer = result.get("answer", "")
+        if result.get("sql"):
+            answer = answer.removesuffix(f"\n\n> 以上结果由 SQLite 查询得到（SQL：`{result['sql']}`）。")
+        st.markdown(answer)
     else:
         st.warning(result.get("answer", "回答失败"))
         if result.get("error"):
@@ -473,15 +480,15 @@ def _render_qa_pair(pair: dict, index: int) -> None:
         if feedback_state:
             st.caption(f"已反馈：{'有用' if feedback_state == 'up' else '没用'}")
         else:
-            col_up, col_down, _ = st.columns([1, 1, 6])
-            if col_up.button("有用", key=f"fb_up_{index}_{log_id}"):
+            actions = st.container(horizontal=True, gap="small")
+            if actions.button("有用", icon=":material/thumb_up:", key=f"fb_up_{index}_{log_id}"):
                 try:
                     database.save_feedback(int(log_id), "up")
                     message["feedback"] = "up"
                 except Exception as exc:
                     st.error(f"反馈写入失败：{exc}")
                 st.rerun()
-            if col_down.button("没用", key=f"fb_down_{index}_{log_id}"):
+            if actions.button("没用", icon=":material/thumb_down:", key=f"fb_down_{index}_{log_id}"):
                 try:
                     database.save_feedback(int(log_id), "down")
                     message["feedback"] = "down"
@@ -512,36 +519,47 @@ def _recent_history(messages: list[dict]) -> list[dict]:
     return history
 
 
+def _choose_example(question: str) -> None:
+    st.session_state["qa_input"] = question
+
+
+def _new_chat() -> None:
+    st.session_state["qa_messages"] = []
+    st.session_state["qa_session_id"] = "web-" + uuid4().hex
+    st.session_state.pop("qa_input", None)
+
+
+def _examples() -> None:
+    icons = ["verified", "account_tree", "science", "biotech"]
+    with st.container(key="examples", gap="small"):
+        st.html('<div class="example-title"><strong>试试这些问题</strong><span>点击填入提问框</span></div>')
+        for i in (0, 2):
+            for j, col in enumerate(st.columns(2), start=i):
+                question = EXAMPLE_QUESTIONS[j]
+                col.button(question, key=f"example_{j}", width="stretch", icon=f":material/{icons[j]}:",
+                           on_click=_choose_example, args=(question,))
+
+
 def render_qa_tab() -> None:
-    st.subheader("智能问答")
-    st.caption(
-        "系统会自动判断问题该查数据库还是查文献：清单/统计类问题查 SQLite（稳定、可核对），"
-        "机制/证据类问题检索文献与说明书并标注 [S1] 来源；需要“清单 + 原因解释”时两者都做。"
-    )
-
     if "qa_messages" not in st.session_state:
-        st.session_state["qa_messages"] = []
-    if "qa_session_id" not in st.session_state:
-        st.session_state["qa_session_id"] = "web-" + uuid4().hex
-    if st.session_state["qa_messages"]:
-        if st.button("开始新对话", key="new_chat", help="清空本页对话，已保存的问答日志仍保留。"):
-            st.session_state["qa_messages"] = []
-            st.session_state["qa_session_id"] = "web-" + uuid4().hex
-            st.session_state.pop("qa_input", None)
-            st.rerun()
+        _new_chat()
+    active = bool(st.session_state["qa_messages"])
+    if active:
+        with st.container(horizontal=True, horizontal_alignment="distribute", vertical_alignment="center"):
+            st.html('<div class="conversation-title">智能问答</div>', width="content")
+            st.button("开始新对话", key="new_chat", icon=":material/add:", on_click=_new_chat,
+                      help="清空本页对话，已保存的问答日志仍保留。")
 
-    # 示例问题快捷按钮：点击后把问题填进输入框（通过 session_state 传递，兼容 AppTest）
-    st.caption("可以试试这些示例问题（点击填入）：")
-    chip_cols = st.columns(len(EXAMPLE_QUESTIONS))
-    for col, question in zip(chip_cols, EXAMPLE_QUESTIONS):
-        with col:
-            if st.button(question, key=f"example_{EXAMPLE_QUESTIONS.index(question)}", width="stretch"):
-                st.session_state["qa_input"] = question
-                st.rerun()
-
-    with st.form("qa_form", clear_on_submit=True):
-        query = st.text_input("请输入问题", placeholder="例如：已获批的 siRNA 药物有哪些？", key="qa_input")
-        submitted = st.form_submit_button("提问")
+    with st.container(key="ask_compact" if active else "ask_hero"):
+        if not active:
+            ui_style.intro()
+        with st.form("qa_form", clear_on_submit=True, border=False):
+            with st.container(horizontal=True, vertical_alignment="center", wrap=False, gap="small"):
+                query = st.text_input("请输入问题", key="qa_input", icon=":material/search:",
+                                      label_visibility="collapsed",
+                                      placeholder="继续追问，或输入新问题" if active else "输入问题、药物名或靶点…")
+                submitted = st.form_submit_button("提问", type="primary", icon=":material/arrow_upward:",
+                                                  icon_position="right", wrap=False)
 
     if submitted:
         clean = (query or "").strip()
@@ -570,12 +588,20 @@ def render_qa_tab() -> None:
     messages = st.session_state.get("qa_messages", [])
     pairs = _pair_messages(messages)
     if not pairs:
-        st.info("还没有提问。可以先试试上面的示例问题，或从“管线速查”“试验复盘”页签浏览数据。")
+        _examples()
+        # 只统计公开资料，普通用户无需访问任何日志表。
+        totals = _fetch(
+            "SELECT (SELECT count(*) FROM documents WHERE source_type='literature') AS literature, "
+            "(SELECT count(*) FROM documents WHERE source_type='label') AS labels, "
+            "(SELECT count(*) FROM pipeline) AS pipeline, (SELECT count(*) FROM trials) AS trials",
+            db_path=_db_path(),
+        )[0]
+        ui_style.overview(totals)
         return
 
-    # 最新一问一答置顶显示，历史记录收进折叠面板，避免长对话把新回答挤到屏幕下方
     latest_index = len(pairs) - 1
-    _render_qa_pair(pairs[latest_index], latest_index)
+    with st.container(key="answer_panel", border=True):
+        _render_qa_pair(pairs[latest_index], latest_index)
 
     history = pairs[:latest_index]
     if history:
@@ -588,131 +614,159 @@ def render_qa_tab() -> None:
 
 
 def render_pipeline_tab(db_path: Optional[str]) -> None:
-    st.subheader("管线速查")
+    ui_style.section_title("管线速查", "按靶点、研发阶段或公司检索 siRNA 药物，查看每条管线的公开来源。")
     try:
         rows = load_pipeline_rows(db_path)
     except sqlite3.Error as exc:
-        st.error(f"读取 pipeline 表失败：{exc}")
+        st.error(f"读取管线数据失败：{exc}")
         return
     if not rows:
-        st.info("pipeline 表为空，请先运行 `python scripts/load_data.py`。")
+        st.info("暂无管线数据。请先运行 `python scripts/load_data.py`。")
         return
 
-    approved = sum(row.get("status") == "Approved" for row in rows)
-    st.caption(f"共 {len(rows)} 条人工核对的 siRNA 药物管线记录，其中已获批 {approved} 个。筛选不会改动数据库。")
-    phases = sorted({row.get("highest_phase") or "（空）" for row in rows}, key=lambda p: PHASE_ORDER.index(p) if p in PHASE_ORDER else 99)
-    statuses = sorted({row.get("status") or "（空）" for row in rows})
-    col1, col2, col3 = st.columns([1, 1, 2])
-    with col1:
-        phase = st.selectbox("最高阶段", [ALL] + phases, key="pipeline_phase_filter")
-    with col2:
-        status = st.selectbox("状态", [ALL] + statuses, key="pipeline_status_filter")
-    with col3:
-        keyword = st.text_input("关键词（药物名 / 靶点 / 适应症 / 公司）", key="pipeline_keyword")
+    stages = {"Approved": "已获批", "Phase 3": "Ⅲ 期", "Phase 2": "Ⅱ 期",
+              "Phase 1/2": "Ⅰ / Ⅱ 期", "Phase 1": "Ⅰ 期", "": "未标注"}
+    states = {"Approved": "已获批", "Active": "在研", "Completed": "已完成",
+              "Terminated": "已终止", "": "未标注"}
+    deliveries = {
+        "GalNAc conjugate": "GalNAc 偶联",
+        "Intrathecal injection (CNS)": "鞘内注射",
+        "Polypeptide nanoparticle (PNP)": "多肽纳米颗粒",
+        "Naked siRNA eye drops": "裸 siRNA 滴眼",
+        "Lipid nanoparticle (LNP)": "脂质纳米颗粒",
+        "Dynamic PolyConjugate (GalNAc-targeted)": "动态聚合偶联",
+        "Naked siRNA (intravitreal)": "玻璃体内注射",
+        "Lipid nanoparticle (AtuPLEX)": "AtuPLEX",
+        "Cyclodextrin nanoparticle (transferrin-targeted)": "环糊精纳米颗粒",
+        "Vitamin A-coupled lipid nanoparticle": "维生素 A 偶联",
+    }
+    phases = list(dict.fromkeys(row.get("highest_phase") or "" for row in rows))
+    statuses = sorted({row.get("status") or "" for row in rows})
 
-    filtered = filter_pipeline(rows, phase=phase, status=status, keyword=keyword)
-    st.markdown(f"筛选结果：**{len(filtered)}** / {len(rows)} 条")
+    def reset_pipeline() -> None:
+        st.session_state.update(pipeline_phase_filter=ALL, pipeline_status_filter=ALL, pipeline_keyword="")
 
+    with st.container(key="pipeline_filters", border=True):
+        search, stage, state, reset = st.columns([3, 1.55, 1.55, 1.15], vertical_alignment="bottom")
+        keyword = search.text_input("检索管线", key="pipeline_keyword", icon=":material/search:",
+                                    placeholder="药物名、靶点、适应症或公司")
+        phase = stage.selectbox("最高阶段", [ALL] + phases, key="pipeline_phase_filter",
+                                format_func=lambda x: stages.get(x, x))
+        status = state.selectbox("状态", [ALL] + statuses, key="pipeline_status_filter",
+                                 format_func=lambda x: states.get(x, x))
+        reset.button("重置", key="pipeline_reset", icon=":material/restart_alt:", width="stretch",
+                     on_click=reset_pipeline)
+        filtered = filter_pipeline(rows, phase=phase, status=status, keyword=keyword)
+        approved = sum(row.get("status") == "Approved" for row in filtered)
+        st.caption(f"共 {len(rows)} 条管线　·　当前匹配 {len(filtered)} 条，其中已获批 {approved} 条")
+
+    if not filtered:
+        st.info("没有符合条件的记录。请调整关键词或重置筛选。")
+        return
     left, right = st.columns(2)
     with left:
-        st.caption("最高阶段分布（当前筛选结果）")
-        _bar_chart(
-            table_counts(filtered, "highest_phase", order=PHASE_ORDER),
-            "最高阶段",
-            "药物数",
-            key="chart_pipeline_phase",
-            semantic=True,
-        )
+        pairs = table_counts(filtered, "highest_phase", order=PHASE_ORDER)
+        _bar_chart([(stages.get(k, k), n) for k, n in pairs], "最高研发阶段", "管线数",
+                   key="chart_pipeline_phase", semantic=True)
     with right:
-        st.caption("递送系统分布（当前筛选结果）")
-        _bar_chart(table_counts(filtered, "delivery_system", top=8), "递送系统", "药物数", key="chart_pipeline_delivery")
+        pairs = table_counts(filtered, "delivery_system")
+        _bar_chart([(deliveries.get(k, k), n) for k, n in pairs], "递送系统", "管线数",
+                   key="chart_pipeline_delivery")
 
-    _render_table(filtered, PIPELINE_COLUMNS, key="pipeline_table")
-    st.download_button(
-        "下载当前筛选结果（CSV）",
-        data=rows_to_csv(filtered, PIPELINE_COLUMNS),
-        file_name="sirna_pipeline_filtered.csv",
-        mime="text/csv",
-        key="pipeline_download",
-    )
+    with st.container(key="pipeline_results", border=True):
+        with st.container(horizontal=True, horizontal_alignment="distribute", vertical_alignment="center"):
+            st.markdown(f"**管线明细 · {len(filtered)} 条**", width="content")
+            st.download_button("下载 CSV", data=rows_to_csv(filtered, PIPELINE_COLUMNS),
+                               file_name="sirna_pipeline_filtered.csv", mime="text/csv",
+                               key="pipeline_download", icon=":material/download:", on_click="ignore")
+        _render_table(filtered, PIPELINE_COLUMNS, key="pipeline_table")
 
 
 def render_trials_tab(db_path: Optional[str]) -> None:
-    st.subheader("试验复盘")
+    ui_style.section_title("试验复盘", "追踪 ClinicalTrials.gov 登记的试验进度，查阅终止和撤回原因。")
     try:
         rows = load_trials_rows(db_path)
     except sqlite3.Error as exc:
-        st.error(f"读取 trials 表失败：{exc}")
+        st.error(f"读取试验数据失败：{exc}")
         return
     if not rows:
-        st.info("trials 表为空，请先运行 `python scripts/load_data.py`。")
+        st.info("暂无试验数据。请先运行 `python scripts/load_data.py`。")
         return
 
-    status_counts = table_counts(rows, "status")
-    total = len(rows)
-    terminated = sum(count for label, count in status_counts if label in ("TERMINATED", "WITHDRAWN"))
-    completed = sum(count for label, count in status_counts if label == "COMPLETED")
-    recruiting = sum(count for label, count in status_counts if label == "RECRUITING")
-    col1, col2, col3, col4 = st.columns(4)
-    col1.metric("试验总数", total)
-    col2.metric("已终止 + 已撤回", terminated)
-    col3.metric("已完成", completed)
-    col4.metric("招募中", recruiting)
+    states = {
+        "COMPLETED": "已完成", "RECRUITING": "招募中", "ACTIVE_NOT_RECRUITING": "进行中，停止招募",
+        "NOT_YET_RECRUITING": "尚未招募", "TERMINATED": "已终止", "WITHDRAWN": "已撤回",
+        "UNKNOWN": "状态未知", "ENROLLING_BY_INVITATION": "邀请入组",
+        "APPROVED_FOR_MARKETING": "已批准上市", "SUSPENDED": "已暂停", "": "未标注", "（空）": "未标注",
+    }
+    stages = {
+        "EARLY_PHASE1": "早期 Ⅰ 期", "PHASE1": "Ⅰ 期", "PHASE1/PHASE2": "Ⅰ / Ⅱ 期",
+        "PHASE2": "Ⅱ 期", "PHASE2/PHASE3": "Ⅱ / Ⅲ 期", "PHASE3": "Ⅲ 期",
+        "PHASE4": "Ⅳ 期", "NA": "不适用", "": "未标注", "（空）": "未标注",
+    }
+    phases = sorted({row.get("phase") or "" for row in rows},
+                    key=lambda x: list(stages).index(x) if x in stages else len(stages))
+    statuses = [label if label != "（空）" else "" for label, _ in table_counts(rows, "status")]
+
+    def reset_trials() -> None:
+        st.session_state.update(trials_status_filter=ALL, trials_phase_filter=ALL, trials_keyword="")
+
+    with st.container(key="trials_filters", border=True):
+        search, state, stage, reset = st.columns([3, 1.55, 1.55, 1.15], vertical_alignment="bottom")
+        keyword = search.text_input("检索试验", key="trials_keyword", icon=":material/search:",
+                                    placeholder="NCT 号、标题、申办方或适应症")
+        status = state.selectbox("状态", [ALL] + statuses, key="trials_status_filter",
+                                 format_func=lambda x: states.get(x, x))
+        phase = stage.selectbox("分期", [ALL] + phases, key="trials_phase_filter",
+                                format_func=lambda x: stages.get(x, x))
+        reset.button("重置", key="trials_reset", icon=":material/restart_alt:", width="stretch",
+                     on_click=reset_trials)
+        filtered = filter_trials(rows, status=status, phase=phase, keyword=keyword)
+        st.caption(f"共 {len(rows)} 项试验　·　当前匹配 {len(filtered)} 项，以下统计随筛选更新")
+
+    if not filtered:
+        st.info("没有符合条件的记录。请调整关键词或重置筛选。")
+        return
+    status_counts = table_counts(filtered, "status")
+    counts = dict(status_counts)
+    stopped = [row for row in filtered if row.get("status") in ("TERMINATED", "WITHDRAWN")]
+    with st.container(key="trial_metrics"):
+        total, completed, recruiting, ended = st.columns(4)
+        total.metric("试验总数", len(filtered))
+        completed.metric("已完成", counts.get("COMPLETED", 0))
+        recruiting.metric("招募中", counts.get("RECRUITING", 0))
+        ended.metric("已终止 + 已撤回", len(stopped))
 
     left, right = st.columns(2)
     with left:
-        st.caption("各状态试验数量")
-        _bar_chart(status_counts, "状态", "试验数", key="chart_trials_status")
+        _bar_chart([(states.get(k, k), n) for k, n in status_counts], "试验状态", "试验数",
+                   key="chart_trials_status")
     with right:
-        st.caption("各分期试验数量")
-        _bar_chart(table_counts(rows, "phase"), "分期", "试验数", key="chart_trials_phase")
+        pairs = table_counts(filtered, "phase", order=list(stages))
+        _bar_chart([(stages.get(k, k), n) for k, n in pairs], "临床分期", "试验数",
+                   key="chart_trials_phase")
 
-    st.markdown("**筛选试验**")
-    phases = sorted({row.get("phase") or "（空）" for row in rows})
-    col1, col2, col3 = st.columns([1, 1, 2])
-    with col1:
-        status = st.selectbox("状态", [ALL] + [label for label, _ in status_counts], key="trials_status_filter")
-    with col2:
-        phase = st.selectbox("分期", [ALL] + phases, key="trials_phase_filter")
-    with col3:
-        keyword = st.text_input("关键词（NCT 号 / 标题 / 申办方 / 适应症）", key="trials_keyword")
+    if stopped:
+        with_reason = sum(1 for row in stopped if (row.get("why_stopped") or "").strip())
+        with st.expander(f"终止与撤回原因 · {len(stopped)} 项中有 {with_reason} 项填写了原因"):
+            st.caption("以下为 ClinicalTrials.gov 登记原文，空白表示未填写。")
+            focus_columns = [("nct_id", "NCT 号"), ("why_stopped", "登记原因"), ("status", "状态"),
+                             ("phase", "分期"), ("title", "标题"), ("url", "链接")]
+            _render_table(stopped, focus_columns, key="trials_stopped_table")
 
-    filtered = filter_trials(rows, status=status, phase=phase, keyword=keyword)
-    st.markdown(f"筛选结果：**{len(filtered)}** / {total} 条")
-
-    if status in ("TERMINATED", "WITHDRAWN") or (status == ALL and keyword.strip() == ""):
-        stopped = [row for row in filtered if row.get("status") in ("TERMINATED", "WITHDRAWN")]
-        if stopped:
-            with_reason = sum(1 for row in stopped if (row.get("why_stopped") or "").strip())
-            st.caption(f"终止/撤回试验 {len(stopped)} 条，其中 {with_reason} 条在注册表里填写了原因（英文原文）。")
-            focus = [
-                {
-                    "NCT 号": row.get("nct_id", ""),
-                    "标题": row.get("title", ""),
-                    "分期": row.get("phase", ""),
-                    "终止/撤回原因（原文）": row.get("why_stopped", "") or "（未填写）",
-                    "链接": row.get("url", ""),
-                }
-                for row in stopped
-            ]
-            st.dataframe(focus, width="stretch", hide_index=True, key="trials_stopped_table")
-            st.caption("说明：原因文本来自 ClinicalTrials.gov 注册信息，系统只做展示与计数，不做语义判定。")
-
-    _render_table(filtered, TRIAL_COLUMNS, key="trials_table")
-    st.download_button(
-        "下载当前筛选结果（CSV）",
-        data=rows_to_csv(filtered, TRIAL_COLUMNS),
-        file_name="sirna_trials_filtered.csv",
-        mime="text/csv",
-        key="trials_download",
-    )
+    with st.container(key="trials_results", border=True):
+        with st.container(horizontal=True, horizontal_alignment="distribute", vertical_alignment="center"):
+            st.markdown(f"**试验明细 · {len(filtered)} 项**", width="content")
+            st.download_button("下载 CSV", data=rows_to_csv(filtered, TRIAL_COLUMNS),
+                               file_name="sirna_trials_filtered.csv", mime="text/csv",
+                               key="trials_download", icon=":material/download:", on_click="ignore")
+        _render_table(filtered, TRIAL_COLUMNS, key="trials_table")
 
 
 def render_logs_tab(db_path: Optional[str]) -> None:
-    st.subheader("系统日志")
-    st.caption("展示数据库各表行数、最近问答与反馈、SQL 审计记录和最近入库批次，用于答辩演示与排查问题。")
-    if st.button("刷新", key="logs_refresh"):
-        st.rerun()
+    with st.container(horizontal=True, vertical_alignment="center", horizontal_alignment="distribute"):
+        ui_style.section_title("系统日志", "仅管理员可见。查看最近的问答、反馈、查询记录及入库批次。")
+        st.button("刷新", key="logs_refresh", icon=":material/refresh:")
 
     counts = load_table_counts(db_path)
     col1, col2, col3, col4, col5 = st.columns(5)
@@ -815,22 +869,22 @@ def render_logs_tab(db_path: Optional[str]) -> None:
 
 def main() -> None:
     st.set_page_config(
-        page_title="小核酸药物研发知识库与管线追踪助手",
+        page_title="Helix · 小核酸研究台",
         page_icon="🧬",
         layout="wide",
     )
     ui_style.apply_theme()
-    ui_style.render_hero(
-        title="小核酸药物研发知识库与管线追踪助手",
-        description=(
-            "融合文献检索与结构化数据查询：清单/统计类问题直达数据库，机制/证据类问题检索文献并标注来源，"
-            "复杂问题两者结合。数据来自公开来源并经过人工核对，回答可追溯。"
-        ),
-        tags=["课程项目演示", "NCBI PubMed", "ClinicalTrials.gov", "openFDA", "DeepSeek + DashScope"],
-    )
-
     if not _require_password():
         return
+    role = st.session_state["access_role"]
+    with st.container(key="topbar", horizontal=True, horizontal_alignment="distribute",
+                      vertical_alignment="center", wrap=False):
+        ui_style.brand()
+        if role == "demo":
+            st.caption("本机免密码演示")
+        else:
+            st.button("退出登录", key="logout", type="tertiary", icon=":material/logout:",
+                      on_click=_logout, help="管理员" if role == "admin" else "普通用户")
     if not _check_database():
         return
 
@@ -848,10 +902,7 @@ def main() -> None:
         with extra[0]:
             render_logs_tab(db_path)
 
-    ui_style.render_footer(
-        "数据来源：NCBI PubMed、ClinicalTrials.gov、openFDA。回答仅用于研发信息检索与整理，"
-        "不构成疗效或用药建议。"
-    )
+    ui_style.render_footer()
 
 
 if __name__ == "__main__":
