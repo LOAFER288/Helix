@@ -1,0 +1,9 @@
+﻿arm,setting,questions,chunks,chunk_tokens_median,chunk_tokens_max,hit5,hit10,mrr10,note
+分块大小,"max_tokens=256, overlap=36",35,879,205,257,28,33,0.751,
+分块大小,"max_tokens=384, overlap=54",35,598,262,384,31,32,0.747,
+分块大小,"max_tokens=500, overlap=70",35,553,266,500,31,33,0.766,默认配置
+分块大小,"max_tokens=768, overlap=108",35,533,266,763,31,32,0.768,
+分块大小,"max_tokens=1024, overlap=143",35,529,266,1001,31,32,0.768,
+查询扩展,启用领域词表（线上默认）,35,553,266,500,31,33,0.766,
+查询扩展,关闭领域词表（仅问句里的英文词）,35,553,266,500,29,30,0.727,
+混合检索,纯向量 / BM25+向量 RRF,35,553,,,,,,"未运行：EmbeddingError: DashScope 向量接口返回 HTTP 403：{'code': 'AllocationQuota.FreeTierOnly', 'message': 'Free quota exhausted. To continue accessing the model on a paid basis, please add funds or disable the ""use free tier only"" mode in the management console.', 'request_id': '9fe11f1b-7054-9e0b-9c66-a867"

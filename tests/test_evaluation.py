@@ -4,7 +4,7 @@ import unittest
 from collections import Counter
 from unittest.mock import patch
 
-from evaluation import eval as evaluation, smoke
+from evaluation import ablation, eval as evaluation, smoke
 
 
 class EvaluationTests(unittest.TestCase):
@@ -66,3 +66,20 @@ class EvaluationTests(unittest.TestCase):
             self.assertIsNone(row["hit"])
             self.assertIn(("查表题 SQL 结果", 0, 1), list(evaluation.metrics([row])))
             self.assertIn(("混合题 SQL 结果", 0, 0), list(evaluation.metrics([row])))
+
+    def test_ablation_metrics_and_literature_subset(self):
+        items = ablation.literature_questions()
+        self.assertEqual(len(items), 35)
+        self.assertTrue(all(item["expected_doc_ids"] for item in items))
+        sample = [
+            {"expected_doc_ids": ["d1"]},
+            {"expected_doc_ids": ["d2"]},
+            {"expected_doc_ids": ["d3"]},
+        ]
+        stats = ablation.summarize(sample, [["d1"], ["x", "d2"], ["x"] * 10 + ["d3"]])
+        self.assertEqual((stats["questions"], stats["hit5"], stats["hit10"]), (3, 2, 2))
+        self.assertAlmostEqual(stats["mrr10"], 0.5)
+        with self.assertRaises(ValueError):
+            ablation.summarize([], [])
+        with self.assertRaises(ValueError):
+            ablation.summarize(sample, [["d1"]])

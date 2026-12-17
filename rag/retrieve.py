@@ -148,7 +148,7 @@ def _normalize_query(query: str) -> str:
     return _QUOTES_RE.sub("'", query or "").strip()
 
 
-def expand_query(query: str) -> list[str]:
+def expand_query(query: str, use_glossary: bool = True) -> list[str]:
     """把中文/英文混合问句扩展成英文检索词列表（去重、保留首次出现顺序）。
 
     规则：
@@ -157,6 +157,9 @@ def expand_query(query: str) -> list[str]:
     2. 问句包含词表里的中文术语时，追加对应英文词（多词短语如 GalNAc 等原样保留
        为短语）；
     3. 若问句本身是纯英文，仅做第 1 步；若没有任何可用词返回空列表。
+
+    use_glossary=False 时跳过第 2 步，只保留问句里直接写出的英文/数字词，供
+    对照实验比较“有无领域词表扩展”的检索效果；默认 True 为线上行为。
     """
     normalized = _normalize_query(query)
     if not normalized:
@@ -177,18 +180,19 @@ def expand_query(query: str) -> list[str]:
 
     # 1) 先按“最长匹配优先”找出命中的中文词条，已命中的字符区间不再被更短的词
     #    重复触发（例如“肝靶向”已命中时，不会再被“靶向”追加 target/targeting）。
-    lowered = normalized.lower()
     matched_spans: list[tuple[int, int, tuple[str, ...]]] = []
-    for key, expansions in _GLOSSARY_FLAT:
-        start = lowered.find(key)
-        while start != -1:
-            end = start + len(key)
-            overlaps = any(start < used_end and used_start < end for used_start, used_end, _ in matched_spans)
-            if not overlaps and _has_boundary(lowered, start, end, key):
-                matched_spans.append((start, end, expansions))
-                break
-            start = lowered.find(key, start + 1)
-    matched_spans.sort(key=lambda item: item[0])
+    if use_glossary:
+        lowered = normalized.lower()
+        for key, expansions in _GLOSSARY_FLAT:
+            start = lowered.find(key)
+            while start != -1:
+                end = start + len(key)
+                overlaps = any(start < used_end and used_start < end for used_start, used_end, _ in matched_spans)
+                if not overlaps and _has_boundary(lowered, start, end, key):
+                    matched_spans.append((start, end, expansions))
+                    break
+                start = lowered.find(key, start + 1)
+        matched_spans.sort(key=lambda item: item[0])
 
     # 2) 问句里直接出现的 ASCII 词（GalNAc、PCSK9、siRNA 等）原样保留；
     #    已被中文词条覆盖的区间先遮掉，避免把 "2'-O-甲基" 拆出半个 "2'-O"。
@@ -215,13 +219,17 @@ def expand_query(query: str) -> list[str]:
     return terms[:MAX_QUERY_TERMS]
 
 
-def build_fts_query(query: str, max_terms: int = MAX_QUERY_TERMS) -> str:
+def build_fts_query(
+    query: str,
+    max_terms: int = MAX_QUERY_TERMS,
+    use_glossary: bool = True,
+) -> str:
     """构造 FTS5 MATCH 表达式：各检索词加双引号后以 OR 连接；无可用词返回空串。
 
     所有词都当短语处理（引号转义为两个双引号），避免 `-`、`'` 或括号被 FTS5
-    当成语法符号导致报错。
+    当成语法符号导致报错。use_glossary 透传给 `expand_query`。
     """
-    terms = expand_query(query)[:max_terms]
+    terms = expand_query(query, use_glossary=use_glossary)[:max_terms]
     if not terms:
         return ""
     quoted = ['"' + term.replace('"', '""') + '"' for term in terms]
@@ -276,6 +284,7 @@ def search_fts(
     query: str,
     top_k: int = 5,
     max_terms: int = MAX_QUERY_TERMS,
+    use_glossary: bool = True,
 ) -> list[dict]:
     """FTS5 BM25 检索。
 
@@ -284,10 +293,11 @@ def search_fts(
     section、text（写入索引的完整片段文本）、bm25（原始分数，越小越好）、
     retriever="bm25"。问句无法构造检索词或 top_k <= 0 时返回空列表。
     文档元数据优先取 `documents` 表，缺失时从片段文本头部还原。
+    use_glossary=False 时不做领域词表扩展（供对照实验使用）。
     """
     if top_k <= 0:
         return []
-    match_expr = build_fts_query(query, max_terms=max_terms)
+    match_expr = build_fts_query(query, max_terms=max_terms, use_glossary=use_glossary)
     if not match_expr:
         return []
 

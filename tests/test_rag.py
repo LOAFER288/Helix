@@ -183,6 +183,15 @@ class QueryExpansionTests(unittest.TestCase):
         self.assertIn('"hello"', expr2)
         self.assertIn('siRNA', expr2)
 
+    def test_expand_query_can_disable_glossary_for_ablation(self):
+        # 关闭词表扩展后只保留问句里直接出现的英文/数字词
+        self.assertEqual(expand_query("GalNAc-siRNA 的肝毒性机制", use_glossary=False), ["GalNAc-siRNA"])
+        self.assertEqual(expand_query("siRNA 2'-O-methyl 修饰", use_glossary=False), ["siRNA", "2'-O-methyl"])
+        self.assertEqual(expand_query("如何降低肝毒性？", use_glossary=False), [])
+        self.assertEqual(build_fts_query("GalNAc 递送", use_glossary=False), '"GalNAc"')
+        # 默认仍启用词表扩展
+        self.assertIn("delivery", expand_query("GalNAc 递送"))
+
 
 class RagFixtureTestCase(unittest.TestCase):
     """带三篇夹具文档（2 文献 + 1 说明书）的临时库，目录名含中文。"""
