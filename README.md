@@ -6,7 +6,18 @@
 
 ## 当前状态
 
-**阶段 4 · v0.4.0**　支持组合筛选、连续追问和分段显示。普通用户使用 3 个页签，管理员另有系统日志。部署示例见 [ECS 说明](deploy/README.md)，尚未在云端实测。
+**阶段 5 · v0.5.0**　网页使用“Helix 小核酸研究台”作为界面名称。沿用原有账号权限和数据库，普通用户使用 3 个页签，管理员另有系统日志。[ECS 部署示例](deploy/README.md)尚未在云端实测。
+
+![智能问答首页](docs/screenshots/home.png)
+
+[登录界面](docs/screenshots/login.png) · [手机布局](docs/screenshots/mobile.png) · [管线速查](docs/screenshots/pipeline.png) · [试验复盘](docs/screenshots/trials.png)
+
+### 使用网页
+
+- **智能问答**　点任一示例，把文字填入输入框。可以先修改，再按回车或点“提问”。提交后页面会缩小提问区，给回答留出空间。查表语句放在“查看 SQL 与查询结果”中。
+- **管线速查**　输入公司、药物或靶点，再选阶段与状态。图表和明细会一起更新。“下载 CSV”只导出当前筛选结果，“重置”恢复全部数据。
+- **试验复盘**　先选状态和分期，查看筛选后的数量。需要了解试验为何停止时，展开“终止与撤回原因”查看登记原文。
+- **退出登录**　右上角退出会清空本次会话，数据库里的日志仍会保留。
 
 ### 从旧版本升级
 
@@ -96,7 +107,7 @@ python -m streamlit run app.py
 ```
 
 > 启动方式请用 `python -m streamlit run app.py`（以装齐依赖的那个 Python 环境运行）；直接敲 `streamlit run` 可能调用到缺 `sqlglot`/`chromadb` 的其他环境，导致 SQL 类问题报“缺少依赖”。
-> 页面外观：采用科研青蓝主题的自定义样式（`.streamlit/config.toml` 主题 + `ui_style.py` 注入的 CSS），含顶部品牌横幅、彩色问答徽章、示例问题快捷按钮、语义配色的统计图和统一页脚；右上角 Deploy 按钮已隐藏。
+> 页面外观由 `.streamlit/config.toml`、`ui_style.py` 和 `workspace.css` 控制。`ui_art.py` 在本地绘制双螺旋装饰图。升级时请同步这些文件，并重启 Streamlit。
 > 不配密钥时：`已获批的 siRNA 药物有哪些？`、`哪些 siRNA 临床试验被终止了？`、`各阶段的管线数量分布` 等清单/统计问题可直接查库回答；机制/文献类问题会提示“未配置 DEEPSEEK_API_KEY”。
 
 实测 `scripts/load_data.py` 输出：trials 220 条、文献 documents 487 条、监管 documents 8 条、documents 总行数 495、pipeline 40 条；`ingest.py --no-vectors` 在已有索引上重跑 495 篇全部“未变”（553 块，0.73 秒）。10 题冒烟在“仅 BM25、无密钥”下的实际基线为：知识库内命中 6/8，知识库外正确无命中 2/2（详见开发日志）。
@@ -133,6 +144,9 @@ my_agent/
 ├── database.py               # SQLite 连接、建表、日志写入函数
 ├── init_db.py                # 初始化 8 张表
 ├── ingest.py                 # 文档切块并增量写入 FTS5；配置密钥时同步 Chroma 向量
+├── ui_style.py               # 页面组件
+├── ui_art.py                 # 本地图形
+├── workspace.css             # 桌面和手机布局
 ├── app.py                    # Streamlit 四页签页面（智能问答/管线速查/试验复盘/系统日志）
 ├── rag/
 │   ├── chunking.py           # 按章节/段落分块（估算 token、重叠、标题前缀）
