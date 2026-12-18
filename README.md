@@ -8,6 +8,8 @@
 
 **阶段 5 · v0.5.0**　网页使用“Helix 小核酸研究台”作为界面名称。沿用原有账号权限和数据库，普通用户使用 3 个页签，管理员另有系统日志。系统已在阿里云 ECS（Ubuntu 24.04，2 核 1.7 GB）部署验收：systemd 服务 `my-agent` 监听 `0.0.0.0:8501`，公网健康检查返回 `ok`；部署步骤、安全提示与可选的域名 + HTTPS 加固方案见 [deploy/README.md](deploy/README.md)。当前 DashScope 免费额度已用尽，文献提问的查询向量化会失败并退回 BM25 关键词检索。
 
+历史版本（标签 `v0.4.0`、`v0.5.0`、`v0.5.1`）的查看方式与每个版本改了什么，见 [版本记录](docs/版本记录.md)；GitHub 的 [Releases 页](https://github.com/LOAFER288/Helix/releases) 可直接下载各版本源码。
+
 ![智能问答首页](docs/screenshots/home.png)
 
 [登录界面](docs/screenshots/login.png) · [手机布局](docs/screenshots/mobile.png) · [管线速查](docs/screenshots/pipeline.png) · [试验复盘](docs/screenshots/trials.png)
@@ -207,6 +209,7 @@ my_agent/
 - `docs/数据清洗报告.md`：实际抓取数量、查询式、清洗规则、已修正的问题与数据局限
 - `docs/管线表说明.md`：40 行管线表的字段口径、数据来源、统计与局限
 - `docs/对照实验.md`：分块大小、查询扩展与混合检索对照的方法、结果、结论与局限
+- `docs/版本记录.md`：各版本标签、主要内容与在 GitHub / 本机查看旧版本的方法
 - `docs/开发日志.md`：用非技术语言记录每次做了什么、怎么验证、下一步做什么
 - `docs/开发规范.md`：Git 提交、开发日志、密钥与数据的管理规则
 
