@@ -1,6 +1,8 @@
 """Isolated, append-only ingestion for the Phase 7.1 literature pilot."""
 
 from contextlib import closing, contextmanager
+import ctypes
+from ctypes import wintypes
 from datetime import datetime, timezone
 import json
 import os
@@ -88,6 +90,24 @@ def storage_bytes(root):
     return sum(p.stat().st_size for p in root.rglob("*") if p.is_file())
 
 
+def is_redirected_root(path):
+    """Inspect the directory entry itself before resolving the pilot path."""
+    try:
+        if os.name == "nt":
+            # lstat may follow non-name-surrogate reparse points on Windows.
+            attributes = ctypes.WinDLL("kernel32", use_last_error=True).GetFileAttributesW
+            attributes.argtypes = (wintypes.LPCWSTR,)
+            attributes.restype = wintypes.DWORD
+            flags = attributes(str(path))
+            if flags == 0xFFFFFFFF:
+                raise ctypes.WinError(ctypes.get_last_error())
+            return bool(flags & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+        return stat.S_ISLNK(path.lstat().st_mode)
+    except FileNotFoundError:
+        # Let the normal directory check report an unprepared pilot root.
+        return False
+
+
 def verify_private_directory(root):
     """Check actual access rights before reading or creating pilot data."""
     if not root.is_dir():
@@ -98,6 +118,7 @@ def verify_private_directory(root):
         $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
         $allowed = @($identity, 'S-1-5-18', 'S-1-5-32-544')
         $root = Get-Item -LiteralPath $env:HELIX_PILOT_ACL_ROOT -Force
+        if ($root.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Reparse point rejected' }
         $acl = [System.IO.Directory]::GetAccessControl($root.FullName)
         $sid = [System.Security.Principal.SecurityIdentifier]
         if ($acl.GetOwner($sid).Value -ne $identity -or -not $acl.AreAccessRulesProtected) {
@@ -137,8 +158,10 @@ class Registry:
     def __init__(self, root, *, artifact_limit=MAX_ARTIFACT, storage_limit=STORAGE_LIMIT,
                  access_check=verify_private_directory):
         root = Path(root).absolute()
+        if is_redirected_root(root):
+            raise ImportProblem("Pilot directory cannot be a symbolic link or reparse point")
         self.root = root.resolve()
-        if root.is_symlink() or root.is_junction() or self.root.is_relative_to(REPO):
+        if self.root.is_relative_to(REPO):
             raise ImportProblem("Pilot directory must be independent of the repository")
         if self.root in REPO.parents:
             raise ImportProblem("Pilot directory cannot contain the repository")

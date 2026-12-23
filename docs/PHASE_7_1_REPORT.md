@@ -1,6 +1,6 @@
 # Phase 7.1 全文原件登记验收
 
-2026-12-22。以 `9b73e57` 为开发起点。登记模块已实现并完成离线回归，真实论文试点受网络阻塞，等待负责人验收。
+2026-12-22。以 `9b73e57` 为开发起点。首轮登记模块已实现并完成离线回归。首轮网络结果和 2026-12-23 的补充验收分别记录。
 
 ## 已实现功能
 
@@ -9,7 +9,7 @@
 - 独立 SQLite 分别登记作品、版本、外部标识、原件、许可修订和导入批次。相同字节共用存储，保留各来源及许可。原件替换新增身份。已完成批次重入复用结果，未完成批次逐项续跑。新批次重新核对来源许可，有 ETag 且旧文件哈希有效时可以用 304 验证缓存。完整快照及删除模式明确拒绝。
 - 清单保存在 SQLite。可写入磁盘时另生成 `manifests/<批次 ID>.json`。逐项记录新增、已存在、更新、失败、跳过、许可拒绝、待复核及待处理状态，附校验后的原件哈希、尝试次数、请求和下载计数、读取字节、耗时及重跑信息。
 
-## 真实试点与存储
+## 首轮真实试点与存储
 
 | 项目 | 实测结果 |
 | --- | --- |
@@ -55,3 +55,37 @@ $pilotPython = '..\output\phase6-supplement-e518b0b\venv\Scripts\python.exe'
 
 - 新增 `literature/europe_pmc.py`、`literature/registry.py`、`literature/cli.py`、`tests/test_literature_pilot.py` 和本报告。更新 `TASKS.md`、`HANDOFF.md` 和开发日志。试点数据、校验日志和测试输出保存在仓库外。
 - 7.2 的开工判断仍需真实获批样本、登记清单和负责人批准。R05 在解析前冻结实验主张到实际证据的对应规则，明确表头、单位、限定语、原始范围与缺上下文时的状态。7.2 解析及证据验证仍待实施。
+
+## Python 3.10 兼容性补充验收
+
+Windows 路径检查改用 `GetFileAttributesW` 的重解析点标志，并在路径解析前拒绝符号链接及 Windows junction。非 Windows 保留 `lstat` 检查。规范化路径仍需通过仓库边界校验，Windows 根目录和子项继续检查实际 ACL。[Microsoft 文件属性说明](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getfileattributesw)
+
+| 验证 | 结果 |
+| --- | --- |
+| Python 3.13.9 原独立环境 | 全量 167/167 通过，0 跳过 |
+| Python 3.10.20 现有本机解释器 | 文献模块 24/24 通过，含注册库打开、导入、报告和拒绝重解析点 |
+| Windows 本机检查 | 真 junction 在访问登记库前被拒绝，目标目录未写入。现有试点目录 ACL 检查及登记库打开成功 |
+
+日志在 `../output/phase7.1-python-compat-20261223-170616/` 中，最终文件为 `tests-python310-final.txt` 和 `tests-python313-final.txt`。两组测试均在禁出网副本中执行。真实试点继续只使用 Europe PMC，模型 API 调用 0 次。
+
+常规连接报代理错误。经授权的执行路径成功取得候选，并用现有 Python 3.10.20 执行真实导入和报告。批次 `pilot-compat-01` 共登记 3 篇 JATS，合计 299,017 B。库完整性检查通过，逐件复算 SHA-256 与清单一致。整个试点目录实测 384,013 B。
+
+| PMCID | 许可及实测结果 |
+| --- | --- |
+| PMC13859163 | CC BY 4.0，登记成功，103,746 B |
+| PMC13807583 | CC BY 4.0，首次 HTTP 500，续跑登记成功，135,366 B |
+| PMC13725365 | CC BY 3.0，首次读取超时，续跑登记成功，59,905 B |
+| PMC13849150 | 正文已收到，JATS 许可未通过规则核验，待人工复核 |
+| PMC13889578 | 读取超时，批次保留为暂停，待续跑 |
+
+批次记录 7 次全文请求，收到 4 个完整响应，核验登记 3 篇。两次续跑均保留已完成记录和原件 ID。最终清单为 `../output/phase7.1-pilot/manifests/pilot-compat-01.json`。原 5–10 篇试点目标仍待补齐。
+
+从仓库根目录复查或续跑本次真实批次。以下使用本机已实测的 3.10.20。也可使用负责人已验证网络可用的 Conda 解释器，先用 `python --version` 核对环境。续跑沿用同一批次 ID 和成员顺序。
+
+```powershell
+$pilotPython = 'E:\PYMOL\python.exe'
+$pilotMembers = @('pmcid:PMC13859163', 'pmcid:PMC13807583', 'pmcid:PMC13849150', 'pmcid:PMC13725365', 'pmcid:PMC13889578')
+& $pilotPython -X utf8 -m literature.cli report pilot-compat-01
+& $pilotPython -X utf8 -m literature.cli import pilot-compat-01 @pilotMembers
+& $pilotPython -X utf8 -m literature.cli report pilot-compat-01
+```

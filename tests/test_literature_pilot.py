@@ -1,9 +1,12 @@
 """Phase 7.1 fixtures. These records are synthetic and never use network."""
 
-from contextlib import closing
+from contextlib import closing, redirect_stdout
 from dataclasses import replace
+import io
 import json
+import os
 from pathlib import Path
+import stat
 import tempfile
 import unittest
 from unittest.mock import MagicMock, Mock, patch
@@ -14,6 +17,7 @@ import requests
 from literature.europe_pmc import (
     BASE, Article, EuropePMC, ImportProblem, normalize_license, verify_artifact,
 )
+from literature.cli import main
 from literature.registry import ADMIN_RESERVE, Registry, storage_bytes
 
 
@@ -266,6 +270,40 @@ class RegistryTests(unittest.TestCase):
         with self.assertRaisesRegex(ImportProblem, "denied"):
             Registry(blocked, access_check=Mock(side_effect=ImportProblem("ACL denied")))
         self.assertFalse((blocked / "registry.sqlite3").exists())
+
+    def test_plain_directory_does_not_require_path_is_junction(self):
+        guard = Mock()
+        with patch.object(type(self.root), "is_junction", None, create=True):
+            with closing(Registry(self.root, access_check=guard)) as opened:
+                self.assertEqual(opened.root, self.root.resolve())
+        guard.assert_called_once_with(self.root.resolve())
+
+    @unittest.skipUnless(os.name == "nt", "Windows filesystem attributes")
+    def test_windows_reparse_flag_rejected_before_resolve_or_acl(self):
+        attributes = Mock(return_value=stat.FILE_ATTRIBUTE_REPARSE_POINT)
+        with patch("literature.registry.ctypes.WinDLL",
+                   return_value=Mock(GetFileAttributesW=attributes)), \
+                patch.object(type(self.root), "resolve") as resolve:
+            guard = Mock()
+            with self.assertRaisesRegex(ImportProblem, "reparse point"):
+                Registry(self.root, access_check=guard)
+        resolve.assert_not_called()
+        guard.assert_not_called()
+
+    def test_cli_import_and_report_on_private_registry(self):
+        guard = Mock()
+        path_args = ["--root", str(self.root)]
+        capture = io.StringIO()
+        with patch("literature.cli.Registry", side_effect=lambda path: Registry(path, access_check=guard)):
+            with redirect_stdout(capture):
+                self.assertEqual(main(path_args + ["import", "cli-test", "pmcid:PMC70001"],
+                                      client_factory=lambda: self.source), 0)
+                self.assertEqual(main(path_args + ["report", "cli-test"],
+                                      client_factory=Mock(side_effect=AssertionError("network"))), 0)
+        imported, reported = map(json.loads, capture.getvalue().splitlines())
+        self.assertEqual(imported["items"][0]["outcome"], "added")
+        self.assertEqual(imported["items"], reported["items"])
+        self.assertEqual(guard.call_count, 2)
 
 
 class TransportTests(unittest.TestCase):
