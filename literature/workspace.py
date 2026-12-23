@@ -87,6 +87,7 @@ def reader(lib, db_path):
     from rag.agent import answer_query
     docs = lib.catalog(OWNER)
     if not docs:
+        st.session_state.pop("reader_refs", None)
         st.info("当前没有获准阅读的全文。")
         return
     st.caption(f"本地文献库 · {len(docs)} 篇已发布 · 提问与摘录不写入问答日志")
@@ -120,8 +121,9 @@ def reader(lib, db_path):
             st.info("证据不足。请尝试论文原文中的关键词。")
             return
         r = result["retrieval"]
-        if r["reason"]:
+        if r["reason"] == "vector_unavailable_or_mismatched":
             st.warning("本次仅用同代关键词结果 · " + r["reason"])
+        st.caption("检索方式　" + ("FTS5 + Chroma 本地词项向量" if r["mode"] == "hybrid" else "FTS5 关键词"))
         st.session_state["reader_refs"] = [(s["generation"], s["chunk_id"], s["evidence_status"])
                                            for s in result["sources"]]
     refs = st.session_state.get("reader_refs", [])

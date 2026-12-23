@@ -5,7 +5,7 @@ import re
 import sqlite3
 from uuid import uuid4
 
-from literature.europe_pmc import ImportProblem
+from literature.europe_pmc import ImportProblem, normalize_license
 from literature.evidence import checksum
 from literature.parse_store import ParseStore
 from literature.passages import CONFIG, passages, passage_id, terms
@@ -62,8 +62,9 @@ class Library:
         if grant:
             row = self.store.source(artifact)
             self.store.authorization(row)
+            license_info = normalize_license(row["license_type"])
             if (row["sha256"] != sha or row["format"] != "xml"
-                    or not re.fullmatch(r"CC (BY [0-9.]+|0(?: [0-9.]+)?)", row["license_type"] or "")):
+                    or not license_info or not license_info[1]):
                 raise ImportProblem("Unverified local indexing scope")
             self.store.original(row)
             license_id = row["current_license"]
@@ -72,7 +73,8 @@ class Library:
         self.db.execute("BEGIN IMMEDIATE")
         try:
             self.db.executemany("INSERT INTO decisions VALUES(NULL,?,?,?,?,?,?,?,?)", [
-                (artifact, sha, license_id, OWNER, op, int(grant), basis, now()) for op in LOCAL])
+                (artifact, sha, license_id, OWNER, op, int(grant and op in LOCAL), basis, now())
+                for op in (*LOCAL, *OUTBOUND, "qa_log", "web_display", "export", "file_download")])
             self.db.commit()
         except BaseException:
             self.db.rollback()
@@ -81,6 +83,8 @@ class Library:
     def check(self, artifact, action, principal):
         # No external grant issuer exists in this milestone. Neither operation can
         # inherit a local grant, even when provider credentials are installed.
+        if action in OUTBOUND:
+            raise ImportProblem(f"{action} denied: no provider approval or budget", status="denied")
         if principal != OWNER or action not in LOCAL:
             raise ImportProblem("Operation denied", status="denied")
         row = self.store.source(artifact)
@@ -205,6 +209,8 @@ class Library:
                     excluded.append(doc["artifact_id"])
                     continue
                 row, p = self.store.load(doc["parse_id"])
+                if any(p["identity"][k] != doc[k] for k in ("artifact_id", "version_id", "work_id")):
+                    raise ImportProblem("Source identity changed")
                 self.store.original(row)
                 parts = list(passages(p, doc["title"]))
                 if not parts or not any(x["layer"] == "L2" for x in parts):
@@ -246,6 +252,9 @@ class Library:
     def rollback(self, gen):
         m = self.release(gen)
         parent = self.active()["gen"]
+        if m["mode"] == "hybrid":
+            from literature.local_vectors import verify
+            verify(self.registry.root, m)
         self.db.execute("BEGIN IMMEDIATE")
         try:
             self._switch(m, parent, "rollback")
@@ -303,8 +312,8 @@ class Library:
                 # Lexical hashing can collide. Require a real shared token.
                 checked = []
                 for cid in other:
-                    row = self.db.execute("SELECT payload FROM chunks WHERE gen=? AND cid=?",
-                                          (gen, cid)).fetchone()
+                    row = self.db.execute(f"SELECT payload FROM chunks WHERE gen=? AND cid=? "
+                                          f"AND artifact IN ({marks})", (gen, cid, *selected)).fetchone()
                     item = json.loads(row[0])
                     if (cid not in m["ids"] or passage_id(item) != cid
                             or checksum(item["input"]) != m["vector_inputs"][cid]

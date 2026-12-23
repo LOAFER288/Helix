@@ -197,3 +197,43 @@ class VectorTests(Pilot):
             with self.assertRaises(OSError):
                 self.lib.publish([self.a], hybrid=True)
         self.assertEqual(self.lib.active(), first)
+
+
+class GuardTests(Pilot):
+    def test_query_keeps_generation_across_switch(self):
+        old = self.lib.publish([self.a], hybrid=True)
+        b = self.add(70002)
+        def switch(*_):
+            self.lib.publish([b])
+            return [old["ids"][0]]
+        with patch("literature.local_vectors.rank", side_effect=switch):
+            result = self.lib.search("Control", OWNER)
+        self.assertNotEqual(old["gen"], self.lib.active()["gen"])
+        self.assertTrue(result["hits"])
+        self.assertEqual({h["generation"] for h in result["hits"]}, {old["gen"]})
+
+    def test_revoked_during_search(self):
+        self.lib.publish([self.a], hybrid=True)
+        with patch("literature.local_vectors.rank", side_effect=lambda *_: self.revoke()):
+            with self.assertRaises(ImportProblem):
+                self.lib.search("Control", OWNER)
+
+    def test_repeated_abstract_and_body(self):
+        b = self.add(70002, JATS.replace("总体下降。".encode(), "仿真条件。".encode()))
+        self.lib.publish([b])
+        hits = self.lib.search("仿真条件", OWNER)["hits"]
+        self.assertEqual([h["layer"] for h in hits], ["L2"])
+
+    def test_invalid_part_of_batch_cannot_remove(self):
+        old = self.lib.publish([self.a])
+        with self.assertRaises(ImportProblem):
+            self.lib.publish([self.add(70002), "not-approved"])
+        self.assertEqual(self.lib.active(), old)
+
+    def test_storage_or_corruption_blocks_rollback(self):
+        old = self.lib.publish([self.a])
+        new = self.lib.publish([self.add(70002)])
+        self.lib.db.execute("UPDATE releases SET manifest='{}' WHERE gen=?", (old["gen"],))
+        with self.assertRaises(ImportProblem):
+            self.lib.rollback(old["gen"])
+        self.assertEqual(self.lib.active(), new)

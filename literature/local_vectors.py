@@ -59,6 +59,10 @@ def build(root, m, items):
                     embeddings=[vector(i["input"]) for i in batch],
                     metadatas=[dict(gen=m["gen"], artifact=i["artifact_id"], layer=i["layer"],
                                     sha=hashes[i["chunk_id"]], model=SETTINGS["model"]) for i in batch])
+    verify(root, m)
+
+
+def verify(root, m):
     with collection(root, m) as col:
         data = col.get(include=["metadatas"])
         validate(m, data["ids"], data["metadatas"])

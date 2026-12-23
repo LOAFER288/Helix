@@ -13,6 +13,9 @@ def main():
     with open_library():
         pass  # Verify the owner's protected filesystem before enabling the UI.
     token = secrets.token_urlsafe(24)
+    # Only this launcher process. Never edit the user's credentials or .env.
+    os.environ["DASHSCOPE_API_KEY"] = ""
+    os.environ["DEEPSEEK_API_KEY"] = ""
     os.environ["HELIX_READER_DIGEST"] = checksum(token)
     print("本机负责人临时口令（仅本次运行有效，请勿分享）", token, flush=True)
     app = Path(__file__).resolve().parents[1] / "app.py"
