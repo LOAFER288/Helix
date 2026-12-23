@@ -1,0 +1,26 @@
+"""Run the existing workspace locally, with an extra owner-only unlock step."""
+import os
+from pathlib import Path
+import secrets
+import sys
+
+from literature.evidence import checksum
+
+
+def main():
+    from streamlit.web import cli
+    from literature.research import open_library
+    with open_library():
+        pass  # Verify the owner's protected filesystem before enabling the UI.
+    token = secrets.token_urlsafe(24)
+    os.environ["HELIX_READER_DIGEST"] = checksum(token)
+    print("本机负责人临时口令（仅本次运行有效，请勿分享）", token, flush=True)
+    app = Path(__file__).resolve().parents[1] / "app.py"
+    sys.argv = ["streamlit", "run", str(app), "--server.address=127.0.0.1",
+                "--server.port=8511", "--server.headless=true",
+                "--browser.gatherUsageStats=false", "--server.enableXsrfProtection=true"]
+    cli.main()
+
+
+if __name__ == "__main__":
+    main()

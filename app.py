@@ -893,7 +893,9 @@ def main() -> None:
     labels = ["智能问答", "管线速查", "试验复盘"]
     tab_qa, tab_pipeline, tab_trials, *extra = st.tabs(labels + (["系统日志"] if is_admin else []))
     with tab_qa:
-        render_qa_tab()
+        from literature.workspace import render
+        if not render(db_path):
+            render_qa_tab()
     with tab_pipeline:
         render_pipeline_tab(db_path)
     with tab_trials:
