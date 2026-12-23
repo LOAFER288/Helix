@@ -673,6 +673,7 @@ def answer_sql_question(
     log: bool = True,
     max_rows: int = DEFAULT_MAX_ROWS,
     original_query: Optional[str] = None,
+    templates_only: bool = False,
 ) -> dict:
     """回答一个结构化查询问题，返回结构化结果（不直接打印）。
 
@@ -710,6 +711,8 @@ def answer_sql_question(
             sql = checked_sql
             exec_result = execute_sql(sql, params, db_path=db_path, max_rows=max_rows)
     else:
+        if templates_only:
+            raise ValueError("No offline template")
         if llm is None:
             from rag.llm import DeepSeekClient
 

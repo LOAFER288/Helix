@@ -274,6 +274,12 @@ def answer_query(
     allow_llm_router: bool = True,
     history: Sequence[dict] | None = None,
     on_delta: Callable[[str], None] | None = None,
+    *,
+    library=None,
+    principal=None,
+    artifact=None,
+    layer=None,
+    literature_route=None,
 ) -> dict:
     """统一问答入口，返回统一结构的字典（不抛业务异常，失败写在 ok/error 里）。
 
@@ -287,6 +293,13 @@ def answer_query(
     if not clean_query:
         raise ValueError("问题不能为空")
 
+    # Branch before routing, follow-up resolution, logging and client creation.
+    if library is not None:
+        from rag.research import answer
+        return answer(clean_query, library, principal, db_path, top_k, use_vector,
+                      artifact, layer, literature_route)
+    if any(x is not None for x in (principal, artifact, layer, literature_route)):
+        raise ValueError("Private collection missing")
     resolved = resolve_followup(clean_query, history)
     if history and resolved == clean_query and needs_subject(clean_query):
         reason = "无法从最近对话确定唯一对象"
