@@ -196,11 +196,14 @@ class Library:
             raise ImportProblem("No body passages")
         return parts
 
-    def publish(self, artifacts, *, hybrid=False):
+    def publish(self, artifacts, *, hybrid=False, allow_downgrade=False):
         if not artifacts or len(artifacts) > 120:
             raise ImportProblem("Specify 1–120 approved originals")
         gen = uuid4().hex
         previous = self.active()
+        if previous and previous["mode"] == "hybrid" and not hybrid and not allow_downgrade:
+            raise ImportProblem("Refusing to downgrade an active hybrid index to FTS-only "
+                                "without explicit approval")
         parent = previous and previous["gen"]
         try:
             members = {d["version_id"]: d for d in previous["members"]} if previous else {}

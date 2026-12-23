@@ -113,8 +113,11 @@ class Article:
 class EuropePMC:
     source = SOURCE
 
-    def __init__(self, session=None):
+    def __init__(self, session=None, *, connect_timeout=10.0, read_timeout=45.0):
+        if not 1 <= connect_timeout <= 120 or not 1 <= read_timeout <= 300:
+            raise ImportProblem("Connection timeouts are outside the supported range")
         self.session = session or requests.Session()
+        self.timeout = (float(connect_timeout), float(read_timeout))
         self.requests = self.fulltext_requests = self.downloads = self.bytes_read = 0
 
     def _get(self, url, limit, *, params=None, etag=None, fulltext=False):
@@ -125,14 +128,16 @@ class EuropePMC:
         headers = {"If-None-Match": etag} if etag else {}
         try:
             with self.session.get(url, params=params, headers=headers, stream=True,
-                                  allow_redirects=False, timeout=(8, 12)) as response:
+                                  allow_redirects=False, timeout=self.timeout) as response:
                 code = response.status_code
                 if code == 304 and etag:
                     return None, etag
                 if code != 200:
                     transient = code in {408, 425, 429, 500, 502, 503, 504}
+                    # Transient responses fail only this member. The build layer
+                    # retries with backoff and owns the circuit breaker.
                     raise ImportProblem(f"Europe PMC HTTP {code}", retryable=transient,
-                                        stop=transient or code in {401, 403})
+                                        stop=code in {401, 403})
                 size = response.headers.get("Content-Length", "")
                 if size.isdigit() and int(size) >= limit:
                     raise ImportProblem("Response reaches the size limit", stop=True)
@@ -147,8 +152,10 @@ class EuropePMC:
                 return bytes(data), response.headers.get("ETag")
         except requests.RequestException as exc:
             # Keep proxy URLs, credentials and raw response content out of audit output.
+            # Timeouts and resets stay retryable without aborting the batch; the
+            # build layer bounds attempts and opens its circuit breaker.
             raise ImportProblem(f"Europe PMC connection failed ({type(exc).__name__})",
-                                retryable=True, stop=True) from exc
+                                retryable=True) from exc
 
     def search(self, query, limit=10):
         if not query.strip() or len(query) > 500 or not 1 <= limit <= MAX_CANDIDATES:

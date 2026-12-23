@@ -204,7 +204,7 @@ class GuardTests(Pilot):
         old = self.lib.publish([self.a], hybrid=True)
         b = self.add(70002)
         def switch(*_):
-            self.lib.publish([b])
+            self.lib.publish([b], allow_downgrade=True)
             return [old["ids"][0]]
         with patch("literature.local_vectors.rank", side_effect=switch):
             result = self.lib.search("Control", OWNER)

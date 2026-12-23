@@ -348,12 +348,13 @@ class Registry:
                          "verified", "registered", validator, license_id))
         return "updated" if previous else "added", None, artifact_id, 0
 
-    def import_batch(self, batch_id, members, client, *, mode="incremental"):
+    def import_batch(self, batch_id, members, client, *, mode="incremental", skip_members=None):
         if mode != "incremental":
             raise ImportProblem("Only incremental import is implemented")
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", batch_id):
             raise ImportProblem("Invalid batch ID")
         expected = list(dict.fromkeys(f"{ns}:{normalize_id(ns, value)}" for ns, value in members))
+        skip = set(skip_members or ())
         if not 1 <= len(expected) <= 10:
             raise ImportProblem("An import batch needs 1–10 unique identifiers")
         scope = json_text({"source": client.source, "selection": "explicit-identifiers"})
@@ -372,6 +373,8 @@ class Registry:
                                     [(batch_id, member) for member in expected])
         stopped = False
         for member in expected:
+            if member in skip:
+                continue
             with self.transaction():
                 row = self.db.execute("SELECT * FROM batch_items WHERE batch_id=? AND member=?",
                                       (batch_id, member)).fetchone()

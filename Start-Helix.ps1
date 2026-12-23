@@ -3,21 +3,11 @@ param([ValidateRange(1024,65535)][int]$Port = 8511)
 $ErrorActionPreference = 'Stop'
 Push-Location -LiteralPath $PSScriptRoot
 try {
-    $candidates = @(
-        (Join-Path $PSScriptRoot '.venv\Scripts\python.exe'),
-        (Join-Path $PSScriptRoot '..\output\phase6-supplement-e518b0b\venv\Scripts\python.exe')
-    )
-    $candidates += @(Get-Command python.exe -CommandType Application -All -ErrorAction SilentlyContinue |
-        ForEach-Object Source | Where-Object { $_ -notlike '*\WindowsApps\*' })
-    $pythonPath = $null
-    foreach ($candidate in ($candidates | Select-Object -Unique)) {
-        if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) { continue }
-        $ErrorActionPreference = 'Continue'
-        'import sys, sqlite3, streamlit, plotly, requests, chromadb, sqlglot; assert sys.version_info >= (3, 10); sqlite3.connect(":memory:").execute("create virtual table t using fts5(x)")' | & $candidate - 2>$null
-        $ErrorActionPreference = 'Stop'
-        if ($LASTEXITCODE -eq 0) { $pythonPath = $candidate; break }
+    . (Join-Path $PSScriptRoot 'scripts\helix_runtime.ps1')
+    $pythonPath = Resolve-HelixPython -Modules @('streamlit', 'plotly', 'requests', 'chromadb', 'sqlglot')
+    if (-not $pythonPath) {
+        throw 'No Python environment with Helix dependencies (streamlit, plotly, requests, chromadb, sqlglot) and SQLite FTS5 was found.'
     }
-    if (-not $pythonPath) { throw 'No Python environment with Helix dependencies and SQLite FTS5 was found.' }
     $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, $Port)
     try { $listener.Start() }
     catch { throw "Port $Port is unavailable. Try -Port 8512 or stop the existing server." }
