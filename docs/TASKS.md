@@ -55,6 +55,18 @@
 - [x] 204 项测试、历史 50 题及新增 12 题定位评测。[验收报告](MILESTONE_A_REPORT.md)
 - [ ] 负责人验收。另行评估盲测、真实浏览器及人工语义核对，真实付费试点仍受 R13 约束。
 
+### 文献建设工具收尾（2026-12-23 完成）
+
+- [x] 定位提前停止原因：Europe PMC 读取超时被标为 `stop` 并中止整批；任意 `paused/partial` 批次即退出全部循环；无进程内重试与退避；`E:\PYMOL\python.exe` 缺 ChromaDB 时静默发布 FTS-only。
+- [x] 支持可配置的无人值守连续建设：`--max-attempts`、`--retry-delay`、`--retry-max-delay`、`--max-minutes`、`--max-new`、`--circuit-threshold`、`--circuit-cooldown`、`--read-timeout`、`--connect-timeout`。
+- [x] 单成员暂时失败不阻断同批和其他批次；按批次与候选记录尝试次数、退避等待、检查点续跑；网络熔断（连续瞬时失败后打开，冷却后单次探测，探测失败硬停止）。
+- [x] 统一 Python 运行环境：`scripts/helix_runtime.ps1` 统一解析含依赖的解释器；`my_agent\.venv` 目录联接指向已验证的 Python 3.13.9 + ChromaDB 1.5.9 环境（不入 Git）。
+- [x] 防止混合索引静默降级：构建默认要求 ChromaDB；活动索引为 hybrid 时拒绝降级发布，除非显式 `--allow-fts-fallback`；`Library.publish` 同步加守卫。原 FTS-only 索引已在真实续建中升级为 hybrid（6 篇、324 片段）。
+- [x] 新增 `Start-LiteratureBuild.ps1` 一键启动脚本（自动读取现有清单的批准文字）和 `scripts/helix_runtime.ps1`；`Start-Helix.ps1` 复用同一解析器。
+- [x] 实时进度：`stderr` 逐条输出 `start/batch/item/retry/wait/circuit/publish/done`，清单同步写入 `progress` 和 `summary`。
+- [x] 保留既有许可核验、原件哈希、ACL、存储上限和零模型 API 预算机制。
+- [x] 定向新增 9 项测试（`tests/test_literature_build_resilience.py`）并全量回归 215/215 通过；离线评测仍为 46/50。真实续建请求 26 次：首次新增 2 篇（PMC6765208、PMC8215415）并把索引升级为 hybrid；随后熔断实测在 3 次连续超时后打开、冷却探测失败后停止，索引保持 6 篇不变。详见[扩容验收](MILESTONE_A_EXPANSION.md#2026-12-23-续建整改实测)。
+
 ## 后续审查问题
 
 下表保留审查原编号和最晚节点。R04 本地发布与降级已验证，R05 已接入离线摘录，语义支撑仍由人工核对。R14 已验证 JATS 内去重，跨格式互补待验证。R17 已测多代磁盘占用，完整构建峰值与云端规划保留。R18 已对照逐题排名。其余待办沿用[审查报告](PHASE_6_ARCHITECTURE_REVIEW.md#2-分级问题清单)，不随合并提前关闭。

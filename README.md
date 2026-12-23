@@ -131,6 +131,20 @@ python -m streamlit run app.py
 
 实测 `scripts/load_data.py` 输出：trials 220 条、文献 documents 487 条、监管 documents 8 条、documents 总行数 495、pipeline 40 条；`ingest.py --no-vectors` 在已有索引上重跑 495 篇全部“未变”（553 块，0.73 秒）。10 题冒烟在“仅 BM25、无密钥”下的实际基线为：知识库内命中 6/8，知识库外正确无命中 2/2（详见开发日志）。
 
+## 全文文献建设（里程碑 A）
+
+Phase 7 的受控文献库放在仓库外 `../output/phase7.1-pilot/`，不进入 Git。一键续建（无人值守、断点续传、有限重试与退避、网络熔断、实时进度）：
+
+```powershell
+./Start-LiteratureBuild.ps1
+./Start-LiteratureBuild.ps1 -MaxNew 2 -MaxMinutes 8   # 小步验证
+```
+
+- 默认运行号 `expansion-a1`、目标 100 篇、单次 90 分钟；脚本自动读取现有清单中的负责人批准文字，新运行号需用 `-Basis` 传入。
+- 统一解释器由 `scripts/helix_runtime.ps1` 解析：优先 `HELIX_PYTHON`、`.venv`（本机目录联接至已验证的 Python 3.13.9 + ChromaDB 1.5.9 环境），再回退 `../output/phase6-supplement-e518b0b/venv`。
+- 默认要求 ChromaDB；活动索引为 hybrid 时拒绝自动降级为 FTS-only，确需降级要显式加 `-AllowFtsFallback`（报告里标记 `mode_downgraded`）。
+- 构造参数：`--max-attempts`、`--retry-delay`、`--retry-max-delay`、`--max-minutes`、`--max-new`、`--circuit-threshold`、`--circuit-cooldown`、`--read-timeout`、`--connect-timeout`、`--fts-only`、`--allow-fts-fallback`。详细实测见 `docs/MILESTONE_A_EXPANSION.md`。
+
 > 文献通道说明：Europe PMC 在当前网络下单次请求需 8–30 秒且多次超时，实际改用 NCBI E-utilities（PubMed 官方接口），产出的 Markdown 与元数据格式不变。
 > 向量阈值说明：Chroma 对任何问句都会返回“最近邻”，`rag/vector_store.py` 默认丢弃余弦相似度低于 0.25 的命中（可通过 `min_similarity` 调整）；真实 Embedding 下这个阈值需要结合冒烟结果再定。
 
