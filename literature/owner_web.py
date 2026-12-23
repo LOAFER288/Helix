@@ -1,4 +1,5 @@
 """Run the existing workspace locally, with an extra owner-only unlock step."""
+import argparse
 import os
 from pathlib import Path
 import secrets
@@ -8,6 +9,9 @@ from literature.evidence import checksum
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--port", type=int, default=8511, choices=range(1024, 65536), metavar="PORT")
+    args = parser.parse_args()
     from streamlit.web import cli
     from literature.research import open_library
     with open_library():
@@ -20,7 +24,7 @@ def main():
     print("本机负责人临时口令（仅本次运行有效，请勿分享）", token, flush=True)
     app = Path(__file__).resolve().parents[1] / "app.py"
     sys.argv = ["streamlit", "run", str(app), "--server.address=127.0.0.1",
-                "--server.port=8511", "--server.headless=true",
+                f"--server.port={args.port}", "--server.headless=true",
                 "--browser.gatherUsageStats=false", "--server.enableXsrfProtection=true"]
     cli.main()
 

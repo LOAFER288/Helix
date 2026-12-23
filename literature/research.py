@@ -186,9 +186,19 @@ class Library:
         self.db.execute("INSERT OR REPLACE INTO head VALUES(1,?,?)", (m["gen"], checksum(json_text(m))))
         self.db.execute("INSERT INTO events VALUES(?,?,?,?)", (now(), m["gen"], event, ""))
 
+    def prepare(self, doc):
+        row, product = self.store.load(doc["parse_id"])
+        if any(product["identity"][k] != doc[k] for k in ("artifact_id", "version_id", "work_id")):
+            raise ImportProblem("Source identity changed")
+        self.store.original(row)
+        parts = list(passages(product, doc["title"]))
+        if not any(item["layer"] == "L2" for item in parts):
+            raise ImportProblem("No body passages")
+        return parts
+
     def publish(self, artifacts, *, hybrid=False):
-        if not artifacts or len(artifacts) > 10:
-            raise ImportProblem("Specify 1–10 approved originals")
+        if not artifacts or len(artifacts) > 120:
+            raise ImportProblem("Specify 1–120 approved originals")
         gen = uuid4().hex
         previous = self.active()
         parent = previous and previous["gen"]
@@ -208,13 +218,7 @@ class Library:
                         raise
                     excluded.append(doc["artifact_id"])
                     continue
-                row, p = self.store.load(doc["parse_id"])
-                if any(p["identity"][k] != doc[k] for k in ("artifact_id", "version_id", "work_id")):
-                    raise ImportProblem("Source identity changed")
-                self.store.original(row)
-                parts = list(passages(p, doc["title"]))
-                if not parts or not any(x["layer"] == "L2" for x in parts):
-                    raise ImportProblem("No body passages")
+                parts = self.prepare(doc)
                 items.extend(parts)
                 included.append(dict(doc, count=len(parts)))
             mode = "hybrid" if hybrid else "fts_only"

@@ -31,7 +31,10 @@ def topics():
                 st.markdown(f"**{(DETAILS | FIELDS)[k]}**　{record[k]}")
             st.info(f"{record['level']} · {LEVELS[record['level']]}")
             st.caption("来源定位　" + record["locator"])
-            st.markdown(f"[作者代码]({record['code']})　{record['code_license']}")
+            if record["code"]:
+                st.markdown(f"[作者代码]({record['code']})　{record['code_license']}")
+            else:
+                st.caption(record["code_license"])
             st.caption("论文许可　" + record["license"])
 
 

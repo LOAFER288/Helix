@@ -11,15 +11,17 @@ CATALOG = Path(__file__).with_name("cards.json")
 
 def cards(path=CATALOG):
     records = json.loads(Path(path).read_text("utf-8"))
+    if Path(path) == CATALOG:
+        records.extend(json.loads(CATALOG.with_name("cards_methods.json").read_text("utf-8")))
     ids = set()
     for item in records:
         key = (item["paper"], item["version"], item["revision"])
         if key in ids or item["category"] not in CATEGORIES or item["level"] not in LEVELS:
             raise ValueError("Invalid or duplicate card revision")
         if not all(item.get(f) for f in (*FIELDS, *DETAILS, "title", "code_license", "license",
-                                        "locator", "code", "paper", "version", "revision")):
+                                        "locator", "paper", "version", "revision")):
             raise ValueError("Missing source or card field")
-        if not all(item[k].startswith("https://") for k in ("paper", "code")):
+        if not item["paper"].startswith("https://") or (item["code"] and not item["code"].startswith("https://")):
             raise ValueError("Missing secure source link")
         ids.add(key)
     return records

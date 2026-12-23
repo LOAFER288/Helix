@@ -172,6 +172,24 @@ class EuropePMC:
                                 status="review")
         return matches[0]
 
+    def search_page(self, query, cursor="*"):
+        raw, _ = self._get(f"{BASE}/search", MAX_METADATA, params={
+            "query": query, "format": "json", "resultType": "core",
+            "pageSize": MAX_CANDIDATES, "cursorMark": cursor,
+        })
+        try:
+            payload = json.loads(raw)
+            rows = []
+            for item in payload["resultList"]["result"]:
+                try:
+                    rows.append(Article.from_record(item))
+                except ImportProblem:
+                    continue
+            following = payload.get("nextCursorMark")
+            return rows, following if following != cursor else None
+        except (KeyError, ValueError, TypeError, AttributeError) as exc:
+            raise ImportProblem("Invalid Europe PMC search page") from exc
+
     def download(self, article, limit, etag=None):
         return self._get(article.url, limit, etag=etag, fulltext=True)
 
