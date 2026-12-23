@@ -89,3 +89,21 @@ $pilotMembers = @('pmcid:PMC13859163', 'pmcid:PMC13807583', 'pmcid:PMC13849150',
 & $pilotPython -X utf8 -m literature.cli import pilot-compat-01 @pilotMembers
 & $pilotPython -X utf8 -m literature.cli report pilot-compat-01
 ```
+
+## 最终收尾（2026-12-23）
+
+复用 Python 3.10.20，按原成员顺序续跑 `pilot-compat-01` 一次。仅处理此前超时的 PMC13889578，接收正文后 JATS 许可仍未通过核验，转人工复核。PMC13849150 保持原复核状态。已登记三篇的原件 ID、下载次数和哈希保持一致。原批次状态为 `complete_with_exclusions`。
+
+唯一的补充批次 `pilot-closeout-01` 包含两个 CC BY 候选。PMC13610838 的全文请求返回 HTTP 500，批次依约暂停，PMC13892893 未发出请求。按本次重试上限停止。本轮两批共发出 4 次 REST 请求，含 2 次全文请求，接收 1 个完整响应，新增登记 0 篇。模型 API 调用与费用均为 0。
+
+| 原件 | 许可 | 完整性与字节数 |
+| --- | --- | --- |
+| PMC13859163 | CC BY 4.0 | JATS，SHA-256 和登记大小一致，103,746 B |
+| PMC13807583 | CC BY 4.0 | JATS，SHA-256 和登记大小一致，135,366 B |
+| PMC13725365 | CC BY 3.0 | JATS，SHA-256 和登记大小一致，59,905 B |
+
+登记库 `PRAGMA integrity_check` 为 `ok`。累计 **3 篇**，原件合计 299,017 B，试点目录总计 385,118 B。两份批次清单位于 `../output/phase7.1-pilot/manifests/`。
+
+[R05 证据对应规则及四个设计验例](LITERATURE_WORKFLOW.md#主张与原文证据r05)已冻结。纸面走查覆盖截断的限定语、跨页 PDF、表头与脚注依赖及摘要降级。另对 JATS 解码拼接后的字符范围和 PDF 双页码示例做了本地核对。业务代码沿用已验证的 167 项全量基线，本轮验证范围为文档、批次与登记库对账。
+
+**Phase 7.2 开工条件尚未齐备。** R05 设计已就绪，累计真实样本低于 5 篇目标，仍需负责人验收并批准下一阶段。
