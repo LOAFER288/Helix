@@ -85,6 +85,10 @@ class Library:
             raise ImportProblem("Operation denied", status="denied")
         row = self.store.source(artifact)
         self.store.authorization(row)
+        status = self.registry.db.execute("SELECT academic_status FROM versions WHERE version_id=?",
+                                          (row["version_id"],)).fetchone()
+        if not status or status[0] != "no_notice_in_metadata":
+            raise ImportProblem("Academic status requires review", status="denied")
         decision = self.db.execute(
             "SELECT * FROM decisions WHERE artifact=? AND action=? AND principal=? ORDER BY seq DESC LIMIT 1",
             (artifact, action, principal)).fetchone()
@@ -103,8 +107,6 @@ class Library:
         if p["status"] != "parsed" or not p["stats"]["body_paragraphs"]:
             raise ImportProblem("Incomplete JATS body")
         v = self.registry.db.execute("SELECT * FROM versions WHERE version_id=?", (row["version_id"],)).fetchone()
-        if v["academic_status"] != "no_notice_in_metadata":
-            raise ImportProblem("Academic status requires review")
         ids = dict(self.registry.db.execute(
             "SELECT namespace,identifier FROM external_identifiers WHERE version_id=?", (row["version_id"],)))
         payload_sha = self.store.db.execute("SELECT payload_sha256 FROM products WHERE parse_id=?", (pid,)).fetchone()[0]
@@ -287,7 +289,7 @@ class Library:
         gen = m["gen"]
         table = fts(gen)
         marks = ",".join("?" for _ in selected)
-        expr = " OR ".join(f'"{w}"' for w in words)
+        expr = " OR ".join(f'{block} : "{w}"' for w in words for block in ("section", "body"))
         args = [expr, gen, *selected, layer, layer, max(k * 4, 20)]
         ranked = [r[0] for r in self.db.execute(
             f"SELECT f.cid FROM {table} f JOIN chunks c ON c.cid=f.cid WHERE {table} MATCH ? "
@@ -298,6 +300,21 @@ class Library:
             try:
                 from literature.local_vectors import rank
                 other = rank(self.registry.root, m, words, selected, layer, args[-1])
+                # Lexical hashing can collide. Require a real shared token.
+                checked = []
+                for cid in other:
+                    row = self.db.execute("SELECT payload FROM chunks WHERE gen=? AND cid=?",
+                                          (gen, cid)).fetchone()
+                    item = json.loads(row[0])
+                    if (cid not in m["ids"] or passage_id(item) != cid
+                            or checksum(item["input"]) != m["vector_inputs"][cid]
+                            or item["artifact_id"] not in selected or (layer and item["layer"] != layer)):
+                        raise ImportProblem("Stale vector")
+                    context = "\n".join([*item["section"], item["text"]]).lower()
+                    if any(re.search(r"(?<![a-z0-9])" + re.escape(w) + r"(?![a-z0-9])", context)
+                           for w in words):
+                        checked.append(cid)
+                other = checked
                 if other:
                     scores = {}
                     for ids in (ranked, other):

@@ -164,3 +164,36 @@ class AnswerTests(Pilot):
         from rag.research import excerpts
         hit = self.lib.search("总体下降", OWNER)["hits"]
         self.assertEqual(excerpts(hit, "具体方法？")[0]["status"], "insufficient_evidence")
+
+
+class VectorTests(Pilot):
+    def test_chroma_same_generation_and_fallback(self):
+        m = self.lib.publish([self.a], hybrid=True)
+        result = self.lib.search("Control", OWNER)
+        self.assertEqual(result["mode"], "hybrid")
+        self.assertTrue(all(h["generation"] == m["gen"] for h in result["hits"]))
+        fts = self.lib.search("Control", OWNER, use_vector=False)
+        for mock in ({"side_effect": OSError}, {"return_value": ["old-key"]}):
+            with patch("literature.local_vectors.rank", **mock):
+                fallback = self.lib.search("Control", OWNER)
+                self.assertEqual(fallback["mode"], "fts_only")
+                self.assertTrue(fallback["reason"])
+                self.assertEqual(fallback["hits"], fts["hits"])
+        self.assertFalse(self.lib.search("ztxyzzzzz", OWNER)["hits"])
+
+    def test_metadata_strict(self):
+        from literature.local_vectors import validate, SETTINGS
+        m = {"gen": "g", "vector_inputs": {"cid": "sha"}}
+        md = {"model": SETTINGS["model"], "gen": "g", "sha": "sha"}
+        for bad in (dict(md, gen="old"), dict(md, sha="old"), dict(md, model="old")):
+            with self.assertRaises(ImportProblem):
+                validate(m, ["cid"], [bad])
+        with self.assertRaises(ImportProblem):
+            validate(m, ["cid", "cid"], [md, md])
+
+    def test_vector_build_failure_keeps_fts(self):
+        first = self.lib.publish([self.a])
+        with patch("literature.local_vectors.build", side_effect=OSError):
+            with self.assertRaises(OSError):
+                self.lib.publish([self.a], hybrid=True)
+        self.assertEqual(self.lib.active(), first)
