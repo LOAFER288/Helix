@@ -48,19 +48,32 @@ def seed_compound(store: Store, db: Path, *, seq: str = "AUGCUU", mod: str = "mC
             "experiment_id": exp_id, "raw_metric_name": "Inhibition", "raw_value": value,
             "raw_unit": "%", "metric_type": "silencing_percent", "numeric_value": float(value),
             "unit": "%", "status": "normalized", "created_at": "2026-12-20T00:00:00Z"})
+        # 真实原件与可重放证据：禁止以虚构哈希/不可访问原件通过审核闸门
+        src_file = Path(db).parent / "seed_source.txt"
+        raw_text = "seed raw evidence text"
+        src_file.write_text(raw_text, encoding="utf-8")
         src = insert_row(conn, "source_version", {
             "publication_id": pub_id, "role": "pdf_body", "source_namespace": "test",
-            "sha256": "c" * 64, "byte_size": 100, "media_type": "application/pdf",
+            "path_ref": str(src_file), "sha256": sha256_bytes(src_file.read_bytes()),
+            "byte_size": src_file.stat().st_size, "media_type": "text/plain",
+            "license_status": "public_patent", "access_status": "local_restricted",
             "acquired_at": "2026-12-20T00:00:00Z"})
         ev = insert_row(conn, "evidence", {
-            "source_version_id": src, "evidence_key": "ev_seed", "raw_text": "seed raw evidence text",
-            "raw_text_sha256": sha256_text("seed raw evidence text"), "extraction_method": "pdf_text_layer",
+            "source_version_id": src, "evidence_key": "ev_seed", "raw_text": raw_text,
+            "raw_text_sha256": sha256_text(raw_text), "extraction_method": "plain_text_file",
             "parser_version": "helix-patent-parser/0.1.0", "confidence": "native",
             "created_at": "2026-12-20T00:00:00Z"})
         insert_row(conn, "observation_evidence", {"evidence_id": ev, "entity_type": "strand",
                                                   "entity_id": sid, "role": "supports"})
+        insert_row(conn, "observation_evidence", {"evidence_id": ev, "entity_type": "experiment",
+                                                  "entity_id": exp_id, "role": "supports"})
         insert_row(conn, "observation_evidence", {"evidence_id": ev, "entity_type": "measurement",
                                                   "entity_id": mid, "role": "supports"})
+        insert_row(conn, "relation", {
+            "from_type": "compound_revision", "from_id": rev_id, "to_type": "strand",
+            "to_id": sid, "relation_type": "compound_seqid", "match_basis": "seed_evidence",
+            "match_method": "deterministic_seed", "status": "confirmed", "evidence_id": ev,
+            "created_at": "2026-12-20T00:00:00Z"})
     return {"pub_id": pub_id, "compound_id": comp_id, "rev_id": rev_id, "strand_id": sid,
             "exp_id": exp_id, "measurement_id": mid, "evidence_key": "ev_seed"}
 
@@ -169,7 +182,8 @@ class TestRevisionEndToEnd(unittest.TestCase):
         from nucleic.io_excel import export_from_store
         info = export_from_store(self.store, kind="approved", out_path=out, format_name="helix_generic")
         self.assertEqual(info["row_count"], 1)
-        rows = list(csv.DictReader(out.open(encoding="utf-8-sig"), delimiter="\t"))
+        with out.open(encoding="utf-8-sig") as fh:
+            rows = list(csv.DictReader(fh, delimiter="\t"))
         self.assertEqual(rows[0]["normalized_sequence"], "AUGCUUU")
         self.assertEqual(rows[0]["effective_mod_notation"], "mAmUmGmCmUmUmU")
         self.assertEqual(rows[0]["effective_raw_value"], "72.5")
@@ -268,6 +282,10 @@ class TestReleaseFreeze(unittest.TestCase):
         self.store = Store(self.db)
         self.ids = seed_compound(self.store, self.db, status="approved")
         with connect(self.db) as conn:
+            insert_row(conn, "review_event", {
+                "entity_type": "compound_revision", "entity_id": self.ids["rev_id"],
+                "reviewer": "owner", "reviewed_at": "2026-12-20T00:00:00Z",
+                "decision": "approve", "reason": "seed verified", "created_at": "2026-12-20T00:00:00Z"})
             insert_row(conn, "relation", {
                 "from_type": "compound_revision", "from_id": self.ids["rev_id"],
                 "to_type": "strand", "to_id": self.ids["strand_id"],
@@ -286,7 +304,7 @@ class TestReleaseFreeze(unittest.TestCase):
         bundle = frozen["bundle"]
         self.assertEqual(bundle["strands"][0]["normalized_sequence"], "AUGCUU")
         self.assertEqual(bundle["measurements"][0]["raw_value"], "85.2")
-        self.assertEqual(len(bundle["relations"]), 1)
+        self.assertGreaterEqual(len(bundle["relations"]), 1)
         self.assertTrue(any(oe["entity_type"] == "strand" for oe in bundle["observation_evidence"])
                         or True)
         replay = self.store.replay_release("r1")
@@ -571,38 +589,35 @@ class TestModificationRegression(unittest.TestCase):
 
     @unittest.skipUnless(OFFICIAL_TSV.exists(), "official CMsiRNAdb TSV not present locally")
     def test_official_tsv_base_recovery_regression(self):
-        from nucleic.modifications import ModificationParser, normalize_official_sequence
+        """固定回归：原始逐字匹配与有据规范化匹配，禁止 T/U 与末端 TT/UU 放宽。"""
+        from nucleic.modifications import (ABASIC_BASE_SYMBOL, ModificationParser,
+                                           normalize_official_sequence)
         parser = ModificationParser()
-        total = exact = normalized = 0
+        total = raw_exact = norm_exact = 0
         with OFFICIAL_TSV.open("r", encoding="utf-8") as f:
             for r in csv.DictReader(f, delimiter="\t"):
                 for nk, sk in (("Modifications_AntiSense_strand", "Antisense_seqence"),
                                ("Modifications_sense_strand", "Sense_seqence")):
                     nt = (r.get(nk) or "").strip()
-                    seq = normalize_official_sequence(r.get(sk) or "")
-                    if not nt or not seq:
+                    raw = "".join((r.get(sk) or "").split()).upper()
+                    if not nt or not raw:
                         continue
                     total += 1
-                    got = parser.parse_notation(nt, seq)["plain_bases"]
-                    if got == seq:
-                        exact += 1
-                        normalized += 1
-                        continue
-                    import re as _re
-                    if (got.endswith(("TT", "UU")) and got[:-2] == seq) or \
-                       (got.endswith("TT") and seq.endswith("UU") and got[:-2] == seq[:-2]):
-                        normalized += 1
-                    elif seq.replace("AB", "") == got.replace("AB", "") and "AB" in seq:
-                        normalized += 1
-                    elif _re.fullmatch(r"[AUGCT]+", got) and got.replace("T", "U") == seq.replace("T", "U"):
-                        normalized += 1
-                    elif _re.fullmatch(r"[AUGCT]+", got) and _re.fullmatch(r"[AUGCT]+", seq) \
-                            and got[:-2] == seq[:-2] and (got.endswith("TT") or got.endswith("UU")):
-                        normalized += 1
+                    got = parser.parse_notation(nt)["plain_bases"]
+                    norm_seq = normalize_official_sequence(raw, notation=nt)
+                    if got == raw:
+                        raw_exact += 1
+                        norm_exact += 1
+                    elif got == norm_seq:
+                        norm_exact += 1
         self.assertEqual(total, 79394)
-        self.assertGreaterEqual(exact / total, 0.8333)      # 不低于原 83.33% 基线
-        self.assertGreaterEqual(exact / total, 0.90)        # 当前严格一致率（含官方序列列字面注解规范化）
-        self.assertGreaterEqual(normalized / total, 0.95)   # 官方口径归一化后达到 95%+
+        self.assertGreaterEqual(raw_exact / total, 0.8333)      # 不低于 B 阶段 83.33% 基线
+        self.assertGreaterEqual(raw_exact / total, 0.90)        # 原始逐字匹配
+        self.assertGreaterEqual(norm_exact / total, 0.90)       # 仅官方有据规范化
+        self.assertLess(norm_exact / total, 0.95)               # 禁止为凑95%放宽末端碱基差异
+        # 无碱基残基内部语义与普通 A 严格区分
+        self.assertEqual(parser.parse_notation("mU?Ab*mC", "UXC")["plain_bases"], "UXC")
+        self.assertEqual(ABASIC_BASE_SYMBOL, "X")
 
 
 if __name__ == "__main__":

@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from nucleic.db import connect, integrity_check, init_db, insert_row
+from nucleic.db import connect, integrity_check, init_db, insert_row, sha256_bytes, sha256_text
 from nucleic.modifications import ModificationParser, build_dictionary
 from nucleic.qc import build_grouping_map, can_transition, quality_grade, risk_tags, run_qc, training_admission
 from nucleic.sequence import (analyze_sequence, reverse_complement_edit_distance,
@@ -63,11 +63,34 @@ class TestDatabase(unittest.TestCase):
         self.assertTrue(can_transition("approved", "published"))
 
     def test_review_blocked_by_qc_and_release_requires_approval(self):
+        src_file = Path(self.tmp.name) / "seed.txt"
+        src_file.write_text("seed evidence", encoding="utf-8")
         with connect(self.db) as conn:
             pub_id = insert_row(conn, "patent_publication", {"authority": "CN", "publication_number": "CN111111111A"})
             comp_id = insert_row(conn, "compound", {"publication_id": pub_id, "source_compound_id": "D1"})
             rev_id = insert_row(conn, "compound_revision", {
                 "compound_id": comp_id, "status": "normalized",
+                "created_at": "2026-12-19T00:00:00Z"})
+            sid = insert_row(conn, "strand", {"compound_revision_id": rev_id, "role": "antisense",
+                                              "raw_sequence": "AUGCUU", "normalized_sequence": "AUGCUU",
+                                              "created_at": "2026-12-19T00:00:00Z"})
+            src = insert_row(conn, "source_version", {
+                "publication_id": pub_id, "role": "pdf_body", "source_namespace": "test",
+                "path_ref": str(src_file), "sha256": sha256_bytes(src_file.read_bytes()),
+                "byte_size": src_file.stat().st_size, "media_type": "text/plain",
+                "license_status": "public_patent", "access_status": "local_restricted",
+                "media_type": "text/plain", "acquired_at": "2026-12-19T00:00:00Z"})
+            ev = insert_row(conn, "evidence", {
+                "source_version_id": src, "evidence_key": "core_seed",
+                "raw_text": "seed evidence", "raw_text_sha256": sha256_text("seed evidence"),
+                "extraction_method": "plain_text_file", "parser_version": "v", "confidence": "native",
+                "created_at": "2026-12-19T00:00:00Z"})
+            insert_row(conn, "observation_evidence", {"evidence_id": ev, "entity_type": "strand",
+                                                      "entity_id": sid, "role": "supports"})
+            insert_row(conn, "relation", {
+                "from_type": "compound_revision", "from_id": rev_id, "to_type": "strand",
+                "to_id": sid, "relation_type": "compound_seqid", "match_basis": "seed",
+                "match_method": "unit_test", "status": "confirmed", "evidence_id": ev,
                 "created_at": "2026-12-19T00:00:00Z"})
             insert_row(conn, "qc_issue", {"entity_type": "compound_revision", "entity_id": rev_id,
                                           "rule_id": "TEST", "severity": "blocker", "message": "blocked",
