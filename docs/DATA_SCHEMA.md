@@ -51,3 +51,10 @@ erDiagram
 - `silencing_percent` 与 `mrna_remaining_percent` 分开。只在读数确为同一对照 100% 的互补定义时，经版本化规则派生 `silencing_percent = 100 - mrna_remaining_percent` 并保存来源指标。范围、截断、非标准对照、蛋白读数保持独立，区间与不等式不转为单点。
 - 导入幂等键依据来源、原件版本、测量位置和重复标识。不同实验条件、对照、指标、重复及修订各有记录。跨同族来源可为同一实验建立经审核的等价关系，同时保留各出处。序列指纹只生成疑似重复候选。
 - 每连接开启外键约束，发布事务检查证据、必填条件、修订及审核状态。暂存状态可为待复核、已拒绝或证据待补。审批后的更正生成新修订和新发布，旧导出可追溯。索引优先覆盖来源位置、状态、物种/靶基因和实验外键。
+
+## 里程碑 B+ 增量（schema_version = 4）
+
+- `compound_revision` 新增 `superseded_by_id`、`parent_revision_id`：人工修订生成新有效修订（`revision_no+1`），旧修订标记 `revised`；有效值列 `strand.effective_mod_notation`、`measurement.effective_raw_value`、`measurement.effective_raw_unit`，原始列 `raw_*` 始终不可被覆盖；当前有效修订按 `MAX(revision_no)` 取。
+- 新增 `table_audit`（表 ID、物理页、风险原因、风险明细 JSON、`status='pending_review'`）：列数不一致、空单元格、可能错位的表格一律进入审核队列，不直接生成正式测量。
+- 新增独立参考数据分区表 `reference_record`（`source_type`：`official_reference` / `helix_candidate` / `web_spreadsheet_import`；来源路径/文件 SHA-256/版本/原始行号/原始行 JSON/审核状态/训练准入）与 `reference_import_run`（导入统计、去重、失败、缺失、断点位置）；官方参考记录不自动标为已审核或进入训练集。
+- CMsiRNAdb 官网 TSV 实测为 **26 列**、43,153 行（此前“25 列”描述已更正）；`Modification_Types_*` / `position_*` 与序列列存在少量官方内部不一致，评测时单独报告为残余，不擅自改写官方数据。

@@ -1,28 +1,28 @@
-"""B3：可扩展化学修饰词典与 Trie 最长前缀规则解析。
+"""B3/B+：可扩展化学修饰词典与 Trie/规则解析。
 
-词典条目来自两类已核实资料，并显式标注来源，不编造官方映射：
-- CMsiRNAdb 官网 browse.html / 官网下载 TSV（ModMapper 使用 Trie 最长前缀匹配）
-- FENNEC 论文 Methods 2.3.2（2'-F、2'-OMe、PS、GNA、vinylphosphonate、GalNAc 等术语）
-内部简写（m/f/d/s/+ 等）标记为 Helix 约定，并绑定词典版本与审核状态。
-未知修饰保留原始 token 并标记待审核，不使用 LLM 编造映射。
+词典条目来自已核实资料并显式标注来源，不编造官方映射：
+- CMsiRNAdb 官网 browse.html / 官方下载 TSV 实测记法（ModMapper 使用 Trie 最长前缀匹配）
+- FENNEC 论文 Methods 2.3.2（2'-F、2'-OMe、PS、GNA、vinylphosphonate、GalNAc 等）
+- 对官方 TSV 记录中括号碱基基团（如 (Agn)/(Chd)/(VPmU)/[mG]）与 UNA 记法
+  (AunA/UunA) 的解析规则来自官方 TSV 记法-序列逐位对齐推断，标记为 provisional。
+内部简写（m/f/d/s/+ 等）标记为 Helix 约定；未知修饰保留原始 token 并标记待审核。
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from typing import Any
-
 import re
+from dataclasses import dataclass, field
+from typing import Any, Iterator
 
 from nucleic import DICT_VERSION
 
 # 真实 CMsiRNAdb TSV 中观测到的偶联核苷酸组：(-)hmpNA(A/C/G/U)
-# 括号内碱基与官方展开序列中对应位置的核苷酸一致；此为基于官方 TSV 对齐的 Helix 候选规则（provisional）
 CONJUGATE_BASE_RE = re.compile(r"\([+-]\)hmpNA\(([AUGCTI])\)", re.IGNORECASE)
 
 DICT_SOURCE_CMSIRNADB = "CMsiRNAdb browse.html + paper (BMC Bioinformatics 2026;27:33)"
 DICT_SOURCE_FENNEC = "FENNEC bioRxiv v1 Methods 2.3.2"
 DICT_SOURCE_HELIX = "Helix internal notation convention (not an official database field)"
+DICT_SOURCE_INFERRED = "CMsiRNAdb notation grammar inferred from official TSV row alignment (provisional)"
 
 
 @dataclass(frozen=True)
@@ -49,9 +49,8 @@ class ModTerm:
 def build_dictionary() -> list[ModTerm]:
     """内置词典；允许外部追加条目而不修改原始记录。"""
     terms: list[ModTerm] = []
-    # 1) 碱基糖环修饰（与 CMsiRNAdb 官网修饰类型表核对）
     sugar = [
-        ("2'-O-Methyladenosine", "2OMe_A", ("mA", "mC?no"), DICT_SOURCE_CMSIRNADB),
+        ("2'-O-Methyladenosine", "2OMe_A", ("mA",), DICT_SOURCE_CMSIRNADB),
         ("2'-O-Methyluridine", "2OMe_U", ("mU",), DICT_SOURCE_CMSIRNADB),
         ("2'-O-Methylcytidine", "2OMe_C", ("mC",), DICT_SOURCE_CMSIRNADB),
         ("2'-O-Methylguanosine", "2OMe_G", ("mG",), DICT_SOURCE_CMSIRNADB),
@@ -83,7 +82,6 @@ def build_dictionary() -> list[ModTerm]:
     for name, sid, syn, src in sugar:
         terms.append(ModTerm(name, sid, "sugar", tuple(syn), "nucleotide_position", src))
 
-    # 2) 骨架与核苷酸类型
     backbone = [
         ("Phosphorothioate", "PS", ("phosphorothioate", "3'-phosphorothioate", "s"), DICT_SOURCE_FENNEC),
         ("Vinylphosphonate", "VP", ("5'-Vinyl-(E)-phosphonate", "vinyl phosphonate"), DICT_SOURCE_FENNEC),
@@ -93,6 +91,7 @@ def build_dictionary() -> list[ModTerm]:
         ("Cytidine-glycol nucleic acid", "GNA_C", (), DICT_SOURCE_CMSIRNADB),
         ("Guanosine-glycol nucleic acid", "GNA_G", (), DICT_SOURCE_CMSIRNADB),
         ("Uridine-glycol nucleic acid", "GNA_U", (), DICT_SOURCE_CMSIRNADB),
+        ("Thymidine-glycol nucleic acid", "GNA_T", (), DICT_SOURCE_INFERRED),
         ("2'-Deoxy-3'-Phosphorothioate thymidine", "DNA_PS_T", ("dTs",), DICT_SOURCE_CMSIRNADB),
         ("Reverse deoxythymidine", "INV_dT", ("inverted dT",), DICT_SOURCE_CMSIRNADB),
         ("Reverse deoxyadenosine", "INV_dA", ("inverted dA",), DICT_SOURCE_CMSIRNADB),
@@ -101,7 +100,6 @@ def build_dictionary() -> list[ModTerm]:
         cat = "backbone_type" if sid.startswith("GNA") else "backbone"
         terms.append(ModTerm(name, sid, cat, tuple(syn), "inter_nucleotide_or_residue", src))
 
-    # 3) 碱基修饰
     for name, sid in [
         ("2'-O-Methylinosine", "2OMe_I"),
         ("3'-Thiophosphate-2'-O-Methylinosine", "2OMe_I_3TP"),
@@ -113,9 +111,8 @@ def build_dictionary() -> list[ModTerm]:
     ]:
         terms.append(ModTerm(name, sid, "base", (), "nucleotide_position", DICT_SOURCE_CMSIRNADB))
 
-    # 4) 无碱基位点与末端/偶联物
     special = [
-        ("Abasic", "ABASIC", (" ", "dSpacer"), "abasic", DICT_SOURCE_CMSIRNADB),
+        ("Abasic", "ABASIC", ("dSpacer",), "abasic", DICT_SOURCE_CMSIRNADB),
         ("Abasic-3'-Phosphorothioate", "ABASIC_PS", (), "abasic", DICT_SOURCE_CMSIRNADB),
         ("Inverted abasic", "INV_ABASIC", (), "abasic", DICT_SOURCE_CMSIRNADB),
         ("5'-Phosphate ribose", "5P_RIBOSE", (), "terminal", DICT_SOURCE_CMSIRNADB),
@@ -125,7 +122,6 @@ def build_dictionary() -> list[ModTerm]:
     for name, sid, syn, cat, src in special:
         terms.append(ModTerm(name, sid, cat, tuple(syn), "terminal_or_attachment", src))
 
-    # 4b) 不依赖碱基的通用修饰类别（来自 FENNEC 2.3.2 编码维度）
     generic = [
         ("2'-O-methyl", "2OMe", ("o-me", "2'-o-me"), DICT_SOURCE_FENNEC),
         ("2'-fluoro", "2F", ("2'-f",), DICT_SOURCE_FENNEC),
@@ -136,7 +132,6 @@ def build_dictionary() -> list[ModTerm]:
         terms.append(ModTerm(name, sid, "sugar_or_backbone_type", tuple(syn),
                              "nucleotide_position", src, review_status="provisional"))
 
-    # 5) Helix 内部简写映射（明确标注非官方字段，作为候选解析，保留复核状态）
     internal = [
         ("m", "2OMe_PREFIX", "sugar", "prefix"),
         ("f", "2F_PREFIX", "sugar", "prefix"),
@@ -146,15 +141,24 @@ def build_dictionary() -> list[ModTerm]:
         ("s", "PS_SUFFIX", "backbone", "suffix"),
         ("+", "PS_SUFFIX", "backbone", "suffix"),
         ("*", "PS_SUFFIX", "backbone", "suffix"),
-        ("(+)hmpNA(C)", "GALNAC_HMP", "conjugate", "group"),
-        ("(-)hmpNA(C)", "GALNAC_HMP", "conjugate", "group"),
     ]
-    for base in "ACGU":
-        terms.append(ModTerm(f"(-)hmpNA({base})", f"GALNAC_HMP_{base}", "conjugate", (),
-                             "terminal_or_attachment", DICT_SOURCE_HELIX, review_status="provisional"))
     for raw, sid, cat, kind in internal:
         terms.append(ModTerm(raw, sid, cat, (), f"notation_{kind}", DICT_SOURCE_HELIX,
                              review_status="provisional"))
+    # 括号碱基基团解析规则（来自官方 TSV 记法-序列对齐推断，provisional）
+    for base in "ACGU":
+        terms.append(ModTerm(f"(-)hmpNA({base})", f"GALNAC_HMP_{base}", "conjugate", (),
+                             "terminal_or_attachment", DICT_SOURCE_INFERRED, review_status="provisional"))
+        terms.append(ModTerm(f"({base}gn)", f"GNA_{base}", "backbone_type", (),
+                             "nucleotide_position", DICT_SOURCE_INFERRED, review_status="provisional"))
+        terms.append(ModTerm(f"({base}hd)", f"HD_{base}", "sugar", (),
+                             "nucleotide_position", DICT_SOURCE_INFERRED, review_status="provisional"))
+        terms.append(ModTerm(f"({base}2p)", f"2P_{base}", "backbone", (),
+                             "nucleotide_position", DICT_SOURCE_INFERRED, review_status="provisional"))
+        terms.append(ModTerm(f"({base})", f"PAREN_{base}", "base", (),
+                             "nucleotide_position", DICT_SOURCE_INFERRED, review_status="provisional"))
+    terms.append(ModTerm("(Tgn)", "GNA_T", "backbone_type", (), "nucleotide_position",
+                         DICT_SOURCE_INFERRED, review_status="provisional"))
     return terms
 
 
@@ -165,8 +169,7 @@ class Trie:
         self.root: dict[str, Any] = {}
         self.longest: dict[str, ModTerm] = {}
         for term in terms:
-            candidates = [term.raw_name, *term.synonyms]
-            for key in candidates:
+            for key in (term.raw_name, *term.synonyms):
                 key = key.strip()
                 if not key:
                     continue
@@ -189,9 +192,283 @@ class Trie:
         return best
 
 
+# ---- 统一 token 扫描：所有碱基还原与注释均来自同一分词结果 ----
+_UNA_RE = re.compile(r"([AUGCT])unA")
+_INV_D_RE = re.compile(r"\(invd([ATCGU])\)?", re.IGNORECASE)
+_INVAB_RE = re.compile(r"\(invAb\)?", re.IGNORECASE)
+_AB_TOKEN_RE = re.compile(r"Ab(?:s|[+*])?")
+# 方括号/圆括号内带前缀标签的核苷酸（来自官方 TSV 对齐：(LNA-T)/(LNA-mC)/(GNA-A)/(UNA-U) 占一个碱基位）
+_PAREN_LABELED_BASE_RE = re.compile(r"\(\s*(s?LNA|GNA|UNA|TNA)\s*[-_ ]?\s*(?:m\s*)?([AUGCTI])\s*\)", re.IGNORECASE)
+# 5' 端环丙基膦酸酯前缀（官方记法 cPrp...，不占碱基位）
+_CPRP_PREFIX_RE = re.compile(r"cPrp", re.IGNORECASE)
+# 后缀 UNA 记法：(uUNA) 等占一个碱基位，碱基取 UNA 前的字母
+_PAREN_UNA_SUFFIX_RE = re.compile(r"\(\s*([AUGCTI])\s*UNA\s*\)", re.IGNORECASE)
+# 2'-O-甲基核苷缩写 (moc)/(mou)/(mog)/(moa)
+_PAREN_MO_RE = re.compile(r"\(\s*mo([acgu])\s*\)", re.IGNORECASE)
+# 方括号 GalNAc 偶联腺苷 [ademA-GalNAc]
+_SQ_ADEM_RE = re.compile(r"\[\s*adem([AUGCT])\s*-\s*GalNAc\s*\]", re.IGNORECASE)
+# 裸写的端基偶联标签前缀（官方 TSV 中无括号，如 NAG37s-IBs-），不占碱基位
+_BARE_LABEL_RE = re.compile(r"NAG\d+(?:s-IBs-)?")
+_PAREN_BASE_RE = re.compile(
+    r"\(\s*(?:(?:VP|MOE|LNA|UNA)\s*)?(?:m|f|d)?\s*([AUGCTI])\s*(gn|hd|2p|p|s|\+|\*)?\s*\)",
+    re.IGNORECASE)
+_SQ_BASE_RE = re.compile(r"\[\s*(?:m|f|d)?\s*([AUGCTI])\s*(?:s|p|\+|\*)?\s*\]", re.IGNORECASE)
+_SQ_PREFIX_RE = re.compile(r"\[[^\]\n]{1,40}\]")
+_TOKEN_CHARS = set("AUGCTI")
+# 官方 TSV 序列列末尾偶联字面注解（如 "(INVAB)"），属于结构标注而非核苷酸字母
+_TERMINAL_PAREN_ANNOT_RE = re.compile(r"\((?:INVAB|INVD[ACGTU]?|INVABASE)\)$", re.IGNORECASE)
+
+
+def normalize_official_sequence(seq: str) -> str:
+    """规范化官方 TSV 序列列以便与解析出的碱基串比较。
+
+    仅去除序列列末尾字面追加的结构注解（如 3' 端 (INVAB)），不改变任何碱基字母。
+    """
+    s = "".join(seq.split()).upper()
+    return _TERMINAL_PAREN_ANNOT_RE.sub("", s)
+
+
+def _scan_notation(notation: str) -> Iterator[dict[str, Any]]:
+    i = 0
+    pos = 0
+    n = len(notation)
+    while i < n:
+        ch = notation[i]
+        if ch.isspace() or ch in "-'′’.*":
+            # '.' 与独立 '*' 为官方 TSV 中常见的分隔符（如 mU*fC.mA 写法），不占碱基位
+            i += 1
+            continue
+        # 0) 裸写的端基偶联标签（如 NAG37s-IBs-）或 5' 端基修饰前缀，不占碱基位
+        m = _BARE_LABEL_RE.match(notation, i) or _CPRP_PREFIX_RE.match(notation, i)
+        if m:
+            yield {"kind": "conjugate_label", "raw": m.group(0), "start": i, "end": m.end(),
+                   "base": None, "plain": "", "position": pos}
+            i = m.end()
+            continue
+        # 1) 偶联核苷酸组 (-)hmpNA(C)
+        m = CONJUGATE_BASE_RE.match(notation, i)
+        if m:
+            pos += 1
+            yield {"kind": "conjugate", "raw": m.group(0), "start": i, "end": m.end(),
+                   "base": m.group(1).upper(), "plain": m.group(1).upper(),
+                   "position": pos, "code": "GALNAC_HMP_" + m.group(1).upper()}
+            i = m.end()
+            continue
+        # 2) 反向脱氧核苷酸 (invdT)/(invdT 缺失右括号
+        m = _INV_D_RE.match(notation, i)
+        if m:
+            base = m.group(1).upper().replace("U", "T")
+            pos += 1
+            yield {"kind": "inv_base", "raw": m.group(0), "start": i, "end": m.end(),
+                   "base": base, "plain": base, "position": pos,
+                   "code": "INV_d" + base}
+            i = m.end()
+            continue
+        # 3) 反向无碱基 (invAb)
+        m = _INVAB_RE.match(notation, i)
+        if m:
+            yield {"kind": "abasic", "raw": m.group(0), "start": i, "end": m.end(),
+                   "base": None, "plain": "", "position": pos, "code": "INV_ABASIC"}
+            i = m.end()
+            continue
+        # 4) UNA 记法 Base+unA（如 AunA/UunA；来自官方 TSV 对齐）
+        m = _UNA_RE.match(notation, i)
+        if m:
+            base = m.group(1).upper()
+            pos += 1
+            yield {"kind": "base_group", "raw": m.group(0), "start": i, "end": m.end(),
+                   "base": base, "plain": base, "position": pos, "code": "UNA_" + base}
+            i = m.end()
+            continue
+        # 5) 无碱基 Ab（无碱基残基无碱基字母；官方序列列在该位以单字符 A 占位，
+        #    因此还原结果也以单字符 A 占位，避免两字符 AB 造成后续位点整体错位）
+        if notation.startswith("Ab", i):
+            m = _AB_TOKEN_RE.match(notation, i)
+            pos += 1
+            yield {"kind": "abasic", "raw": m.group(0), "start": i, "end": m.end(),
+                   "base": None, "plain": "A", "position": pos, "code": "ABASIC"}
+            i = m.end()
+            continue
+        # 6) 括号结构：先整体取出（含未闭合到行尾），再分类
+        if ch == "(":
+            depth = 0
+            j = i
+            while j < n:
+                if notation[j] == "(":
+                    depth += 1
+                elif notation[j] == ")":
+                    depth -= 1
+                    if depth == 0:
+                        j += 1
+                        break
+                j += 1
+            token = notation[i:j]
+            m = _PAREN_LABELED_BASE_RE.fullmatch(token)
+            if m:
+                label = m.group(1).upper()
+                base = m.group(2).upper()
+                pos += 1
+                yield {"kind": "base_group", "raw": token, "start": i, "end": j,
+                       "base": base, "plain": base, "position": pos, "code": f"{label}_{base}",
+                       "category": "backbone_type" if label in ("GNA", "TNA") else "sugar"}
+                i = j
+                continue
+            m = _PAREN_UNA_SUFFIX_RE.fullmatch(token)
+            if m:
+                base = m.group(1).upper()
+                pos += 1
+                yield {"kind": "base_group", "raw": token, "start": i, "end": j,
+                       "base": base, "plain": base, "position": pos, "code": f"UNA_{base}"}
+                i = j
+                continue
+            m = _PAREN_MO_RE.fullmatch(token)
+            if m:
+                base = m.group(1).upper()
+                pos += 1
+                yield {"kind": "base_group", "raw": token, "start": i, "end": j,
+                       "base": base, "plain": base, "position": pos, "code": f"2OMe_{base}"}
+                i = j
+                continue
+            m = _PAREN_BASE_RE.fullmatch(token)
+            if m:
+                base = m.group(1).upper()
+                suffix = (m.group(2) or "").lower()
+                pos += 1
+                code = {"gn": f"GNA_{base}", "hd": f"HD_{base}", "2p": f"2P_{base}",
+                        "p": f"2P_{base}", "s": f"2OMe_{base}" if base != "T" else "DNA_PS_T"}.get(
+                    suffix, f"PAREN_{base}")
+                yield {"kind": "base_group", "raw": token, "start": i, "end": j,
+                       "base": base, "plain": base, "position": pos, "code": code,
+                       "category": "sugar_or_base_modified"}
+            else:
+                yield {"kind": "unknown_group", "raw": token, "start": i, "end": j,
+                       "base": None, "plain": "", "position": pos,
+                       "reason": "bracketed_group_not_in_dictionary"}
+            i = j
+            continue
+        # 7) 方括号结构
+        if ch == "[":
+            m = _SQ_PREFIX_RE.match(notation, i)
+            if m:
+                token = m.group(0)
+                am = _SQ_ADEM_RE.fullmatch(token)
+                if am:
+                    base = am.group(1).upper()
+                    pos += 1
+                    yield {"kind": "base_group", "raw": token, "start": i, "end": m.end(),
+                           "base": base, "plain": base, "position": pos, "code": f"2OMe_{base}"}
+                    i = m.end()
+                    continue
+                bm = _SQ_BASE_RE.fullmatch(token)
+                if bm:
+                    base = bm.group(1).upper()
+                    pos += 1
+                    yield {"kind": "base_group", "raw": token, "start": i, "end": m.end(),
+                           "base": base, "plain": base, "position": pos, "code": f"2OMe_{base}"}
+                    i = m.end()
+                    continue
+                nxt = notation[m.end()] if m.end() < n else ""
+                if nxt and nxt.upper() in _TOKEN_CHARS:
+                    pos += 1
+                    yield {"kind": "base_group", "raw": token + nxt, "start": i,
+                           "end": m.end() + 1, "base": nxt.upper(), "plain": nxt.upper(),
+                           "position": pos, "code": "BRACKET_" + nxt.upper()}
+                    i = m.end() + 1
+                    continue
+                yield {"kind": "unknown_group", "raw": token, "start": i, "end": m.end(),
+                       "base": None, "plain": "", "position": pos,
+                       "reason": "square_bracket_group_not_in_dictionary"}
+                i = m.end()
+                continue
+        # 8) 单核苷酸 token：前缀修饰 + 碱基 + 后修饰/硫代后缀
+        tok = _match_core_at(notation, i)
+        if tok:
+            base, mods, end, raw_base = tok
+            pos += 1
+            plain = base
+            yield {"kind": "nucleotide", "raw": notation[i:end], "start": i, "end": end,
+                   "base": base, "plain": plain, "position": pos, "mods": mods,
+                   "raw_base": raw_base}
+            i = end
+            continue
+        yield {"kind": "unknown_char", "raw": ch, "start": i, "end": i + 1,
+               "base": None, "plain": "", "position": pos, "reason": "unrecognized_symbol"}
+        i += 1
+
+
+def _match_core_at(text: str, start: int) -> tuple[str, list[str], int, str] | None:
+    chunk = text[start:start + 16]
+    idx = 0
+    prefix = ""
+    while idx < len(chunk) and chunk[idx].lower() in "mfd":
+        prefix += chunk[idx].lower()
+        idx += 1
+    if idx >= len(chunk):
+        return None
+    raw_base = chunk[idx]
+    base = raw_base.upper()
+    if base not in _TOKEN_CHARS:
+        return None
+    idx += 1
+    post = ""
+    while idx < len(chunk):
+        ch = chunk[idx]
+        if ch == "M" or ch == "f":
+            # 官方 TSV 实测：f / M 作为后缀（Af、Ufs、TMs），m 多为前缀（mC mA）
+            post += ch
+            idx += 1
+            continue
+        if ch in "md":
+            # 前缀优先：若后接碱基，则留给下一个核苷酸作前缀（mC、dT）
+            if idx + 1 < len(chunk) and chunk[idx + 1].upper() in _TOKEN_CHARS:
+                break
+            post += ch
+            idx += 1
+            continue
+        break
+    suffix = ""
+    while idx < len(chunk) and chunk[idx] in "s+*":
+        suffix += chunk[idx]
+        idx += 1
+    mods: list[str] = []
+    if raw_base.islower():
+        mods.append("2'-O-methyl")
+    letters = prefix + post
+    if "m" in letters and "2'-O-methyl" not in mods:
+        mods.append("2'-O-methyl")
+    if "f" in letters:
+        mods.append("2'-fluoro")
+    if "d" in letters:
+        mods.append("2'-deoxy(DNA)")
+    if "M" in letters:
+        mods.append("2'-O-methoxyethyl")
+    unknown = letters.replace("m", "").replace("f", "").replace("d", "").replace("M", "")
+    if unknown:
+        mods.append(f"unknown_modifier_letter:{unknown}")
+    if suffix:
+        mods.append("phosphorothioate")
+    return base, mods, start + idx, raw_base
+
+
+# 核苷酸 token 的修饰词映射到词典 token 条目，保持类别口径（sugar / backbone）与旧版一致
+_MOD_TERM_ALIASES = {
+    "2'-O-methyl": "m",
+    "2'-fluoro": "f",
+    "2'-deoxy(DNA)": "d",
+    "2'-O-methoxyethyl": "2'-O-methoxyethyl",
+    "phosphorothioate": "s",
+}
+
+
+def _synthetic_term(code: str, raw: str, category: str, source: str,
+                    review: str = "provisional") -> ModTerm:
+    return ModTerm(raw, code, category, (), "nucleotide_position", source,
+                   DICT_VERSION, review)
+
+
 @dataclass
 class ModificationParser:
-    """Trie + 括号正则组合解析器；输出位置与原始字符范围对应关系。"""
+    """统一分词的修饰解析器；输出与原始字符范围一一对应的位置注释。"""
 
     terms: list[ModTerm] = field(default_factory=build_dictionary)
     version: str = DICT_VERSION
@@ -199,6 +476,9 @@ class ModificationParser:
     def __post_init__(self) -> None:
         self.trie = Trie(self.terms)
         self.exact = self.trie.longest
+
+    def scan(self, notation: str) -> list[dict[str, Any]]:
+        return list(_scan_notation(notation or ""))
 
     def parse_notation(
         self,
@@ -210,88 +490,53 @@ class ModificationParser:
         """解析修饰记法；返回逐位置注释、未知 token 与覆盖核对结果。"""
         if not notation:
             return {"annotations": [], "unknowns": [], "coverage": "empty", "dict_version": self.version,
-                    "status": "empty", "plain_bases": ""}
+                    "status": "empty", "plain_bases": "", "tokens": []}
         annotations: list[dict[str, Any]] = []
         unknowns: list[dict[str, Any]] = []
-        i = 0
-        position = 0
-        while i < len(notation):
-            ch = notation[i]
-            if ch.isspace():
-                i += 1
-                continue
-            if ch in "-'′’/5'3'":
-                i += 1
-                continue
-            # 偶联核苷酸组优先整体识别（括号内碱基计入展开序列）
-            conj = CONJUGATE_BASE_RE.match(notation, i)
-            if conj:
-                token = conj.group(0)
-                position += 1
-                term = self.exact.get(token.lower())
+        plain_parts: list[str] = []
+        tokens: list[dict[str, Any]] = []
+        for ev in _scan_notation(notation):
+            tokens.append(ev)
+            plain_parts.append(ev.get("plain") or "")
+            kind = ev["kind"]
+            if kind == "unknown_group":
+                unknowns.append({"raw_token": ev["raw"], "start": ev["start"], "end": ev["end"],
+                                 "reason": ev.get("reason", "bracketed_group_not_in_dictionary")})
+            elif kind == "unknown_char":
+                unknowns.append({"raw_token": ev["raw"], "start": ev["start"], "end": ev["end"],
+                                 "reason": ev.get("reason", "unrecognized_symbol")})
+            elif kind in ("conjugate", "inv_base", "abasic"):
+                category = {"conjugate": "conjugate", "inv_base": "terminal", "abasic": "abasic"}[kind]
+                raw = ev["raw"]
+                key = raw.strip().lower()
+                term = self.exact.get(key)
                 if term is None:
-                    term = ModTerm(token, "GALNAC_HMP", "conjugate", (),
-                                   "terminal_or_attachment", DICT_SOURCE_HELIX,
-                                   review_status="provisional")
-                annotations.append(self._annotation(term, token, i, conj.end(),
-                                                    position, "terminal_or_attachment",
-                                                    conj.group(1).upper()))
-                i = conj.end()
-                continue
-            # 括号结构优先整体识别
-            if ch == "(":
-                depth = 0
-                j = i
-                while j < len(notation):
-                    if notation[j] == "(":
-                        depth += 1
-                    elif notation[j] == ")":
-                        depth -= 1
-                        if depth == 0:
-                            j += 1
-                            break
-                    j += 1
-                token = notation[i:j]
-                term = self.exact.get(token.strip().lower())
-                if term and term.category == "conjugate":
-                    annotations.append(self._annotation(term, token, i, j, position, "terminal_or_attachment"))
-                else:
-                    unknowns.append({"raw_token": token, "start": i, "end": j,
-                                     "reason": "bracketed_group_not_in_dictionary"})
-                i = j
-                continue
-            # 先尝试整词（CMsiRNAdb 修饰全称）
-            matched = self.trie.match(notation, i)
-            if matched and len(matched[0].raw_name) >= 8 and matched[0].category != "unknown":
-                term, end = matched
-                annotations.append(self._annotation(term, notation[i:end], i, end, position, term.applicable_position))
-                i = end
-                continue
-            # 单核苷酸 token：前缀修饰 + 碱基 + 可选硫代后缀
-            m = self._match_nucleotide_token(notation, i)
-            if m:
-                token, base, mods, end = m
-                position += 1
-                for mod in mods:
-                    term = self.exact.get(mod.lower())
+                    term = _synthetic_term(ev["code"], raw, category, DICT_SOURCE_INFERRED)
+                coord = "terminal_or_attachment" if kind == "conjugate" else "nucleotide_position"
+                annotations.append(self._annotation(term, raw, ev["start"], ev["end"],
+                                                    ev["position"], coord, ev.get("base")))
+            elif kind == "base_group":
+                raw = ev["raw"]
+                key = raw.strip().lower()
+                term = self.exact.get(key)
+                if term is None:
+                    term = _synthetic_term(ev["code"], raw, ev.get("category", "sugar_or_base_modified"),
+                                           DICT_SOURCE_INFERRED)
+                annotations.append(self._annotation(term, raw, ev["start"], ev["end"],
+                                                    ev["position"], "nucleotide_position", ev.get("base")))
+            elif kind == "nucleotide":
+                base = ev["base"]
+                for mod in ev.get("mods") or []:
+                    term = self.exact.get(_MOD_TERM_ALIASES.get(mod, mod).lower())
                     if term is None:
-                        term = ModTerm(mod, mod.upper().replace("-", "_"), "unknown", (),
-                                       "nucleotide_position", DICT_SOURCE_HELIX, review_status="pending_review")
+                        term = ModTerm(mod, mod.upper().replace("-", "_").replace(" ", "_"),
+                                       "unknown", (), "nucleotide_position", DICT_SOURCE_HELIX,
+                                       DICT_VERSION, "pending_review")
                     coordinate = "inter_nucleotide" if term.category == "backbone" else "nucleotide_position"
-                    pos = position if coordinate == "nucleotide_position" else max(1, position - 1)
-                    annotations.append(self._annotation(term, token, i, end, pos, coordinate, base))
-                i = end
-                continue
-            # 词典前缀匹配（如 GalNAc）
-            if matched:
-                term, end = matched
-                annotations.append(self._annotation(term, notation[i:end], i, end, position, term.applicable_position))
-                i = end
-                continue
-            unknowns.append({"raw_token": ch, "start": i, "end": i + 1, "reason": "unrecognized_symbol"})
-            i += 1
-
-        plain_bases = self._extract_plain_bases(notation)
+                    pos = ev["position"] if coordinate == "nucleotide_position" else max(1, ev["position"] - 1)
+                    annotations.append(self._annotation(term, ev["raw"], ev["start"], ev["end"],
+                                                        pos, coordinate, base))
+        plain_bases = "".join(plain_parts)
         if plain_sequence is not None:
             coverage = "match" if plain_bases.upper() == plain_sequence.upper().replace(" ", "") else "mismatch"
         else:
@@ -300,87 +545,13 @@ class ModificationParser:
         return {
             "annotations": annotations, "unknowns": unknowns, "plain_bases": plain_bases,
             "coverage": coverage, "dict_version": self.version, "status": status,
+            "tokens": tokens,
         }
 
     @staticmethod
     def _extract_plain_bases(notation: str) -> str:
-        """按核苷酸 token 还原碱基串；偶联组括号内碱基计入，其余括号不计入。"""
-        out: list[str] = []
-        parser = ModificationParser._match_nucleotide_token
-        i = 0
-        while i < len(notation):
-            conj = CONJUGATE_BASE_RE.match(notation, i)
-            if conj:
-                out.append(conj.group(1).upper())
-                i = conj.end()
-                continue
-            m = parser(notation, i)
-            if m and m[1]:
-                out.append(m[1].upper())
-                i = m[3]
-            else:
-                i += 1
-        return "".join(out)
-
-    @staticmethod
-    def _match_nucleotide_token(text: str, start: int) -> tuple[str, str, list[str], int] | None:
-        """匹配标准简写核苷酸 token，如 mCs、fU、dT、A+。"""
-        # 括号包裹的修饰碱基 (mU)
-        if text[start] == "(":
-            j = text.find(")", start + 1)
-            if j != -1 and j - start <= 20:
-                inner = text[start + 1:j]
-                core = ModificationParser._match_core(inner)
-                if core:
-                    base, mods, consumed = core
-                    return text[start:j + 1], base, mods, j + 1
-            return None
-        core = ModificationParser._match_core(text[start:start + 12])
-        if not core:
-            return None
-        base, mods, consumed = core
-        end = start + consumed
-        return text[start:end], base, mods, end
-
-    @staticmethod
-    def _match_core(chunk: str) -> tuple[str, list[str], int] | None:
-        if not chunk:
-            return None
-        prefix = ""
-        idx = 0
-        while idx < len(chunk) and chunk[idx].lower() in "mfd":
-            prefix += chunk[idx].lower()
-            idx += 1
-        if idx >= len(chunk):
-            return None
-        base = chunk[idx].upper()
-        if base not in "AUGCTI":
-            return None
-        idx += 1
-        # 后修饰字母（CMsiRNAdb 习惯如 Cms = 2'-OMe + PS；标准如 mCs）
-        post = ""
-        while idx < len(chunk) and chunk[idx].lower() in "mfd":
-            post += chunk[idx].lower()
-            idx += 1
-        suffix = ""
-        while idx < len(chunk) and chunk[idx] in "s+*":
-            suffix += chunk[idx]
-            idx += 1
-        all_mods = prefix + post
-        mods: list[str] = []
-        if all_mods:
-            if "m" in all_mods:
-                mods.append("2'-O-methyl")
-            if "f" in all_mods:
-                mods.append("2'-fluoro")
-            if "d" in all_mods:
-                mods.append("2'-deoxy(DNA)")
-            unknown_letter = all_mods.strip("mfd")
-            if unknown_letter:
-                mods.append(f"unknown_modifier_letter:{unknown_letter}")
-        if suffix:
-            mods.append("phosphorothioate")
-        return base, mods, idx
+        """与 parse_notation 共用同一分词器，避免未知括号内字母被误计为碱基。"""
+        return "".join((ev.get("plain") or "") for ev in _scan_notation(notation or ""))
 
     @staticmethod
     def _annotation(term: ModTerm, token: str, start: int, end: int,

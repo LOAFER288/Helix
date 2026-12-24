@@ -397,6 +397,82 @@ BEGIN SELECT RAISE(ABORT, 'raw measurement fields are immutable; create a new re
 CREATE TRIGGER trg_review_event_immutable BEFORE UPDATE ON review_event
 BEGIN SELECT RAISE(ABORT, 'review_event is immutable'); END;
 """),
+    # 里程碑 B+：有效修订值字段、修订链与发布冻结摘要（仅增量列，不改写历史数据）
+    (2, """
+ALTER TABLE strand ADD COLUMN effective_mod_notation TEXT;
+ALTER TABLE measurement ADD COLUMN effective_raw_value TEXT;
+ALTER TABLE measurement ADD COLUMN effective_raw_unit TEXT;
+ALTER TABLE compound_revision ADD COLUMN superseded_by_id INTEGER REFERENCES compound_revision(id);
+ALTER TABLE revision_history ADD COLUMN previous_entity_id INTEGER;
+ALTER TABLE release_member ADD COLUMN bundle_sha256 TEXT;
+CREATE INDEX idx_revision_compound ON compound_revision(compound_id, revision_no);
+"""),
+    # 里程碑 B+：表格错行/缺格审查队列（不进入正式测量数据）
+    (3, """
+CREATE TABLE table_audit (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    source_version_id INTEGER REFERENCES source_version(id),
+    publication_id INTEGER REFERENCES patent_publication(id),
+    table_id TEXT,
+    physical_page INTEGER,
+    reason TEXT NOT NULL,
+    payload_json TEXT,
+    status TEXT NOT NULL DEFAULT 'pending_review',
+    created_at TEXT NOT NULL
+);
+CREATE INDEX idx_table_audit_status ON table_audit(status, id);
+"""),
+    # 里程碑 B+：独立参考数据库（官方 CMsiRNAdb 参考数据与 Helix 候选/人工审核数据严格分区）
+    (4, """
+CREATE TABLE reference_record (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    source_type TEXT NOT NULL,              -- official_reference / helix_candidate / web_spreadsheet_import
+    source_path TEXT,
+    source_sha256 TEXT,
+    source_version TEXT,
+    source_row_no INTEGER,
+    record_key TEXT NOT NULL UNIQUE,
+    patent_id TEXT,
+    target_gene TEXT,
+    gene_id TEXT,
+    accession TEXT,
+    compound_name TEXT,
+    antisense_seq TEXT,
+    sense_seq TEXT,
+    antisense_mod TEXT,
+    sense_mod TEXT,
+    inhibition_raw TEXT,
+    sd_raw TEXT,
+    cell_type TEXT,
+    concentration TEXT,
+    administration_time TEXT,
+    raw_json TEXT NOT NULL,
+    review_status TEXT NOT NULL DEFAULT 'unreviewed',
+    training_admitted INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX idx_reference_source ON reference_record(source_type, id);
+CREATE INDEX idx_reference_gene ON reference_record(target_gene);
+CREATE INDEX idx_reference_antiseq ON reference_record(antisense_seq);
+
+CREATE TABLE reference_import_run (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    source_path TEXT NOT NULL,
+    source_sha256 TEXT NOT NULL,
+    source_kind TEXT NOT NULL,
+    total_rows INTEGER NOT NULL DEFAULT 0,
+    imported_rows INTEGER NOT NULL DEFAULT 0,
+    skipped_duplicates INTEGER NOT NULL DEFAULT 0,
+    failed_rows INTEGER NOT NULL DEFAULT 0,
+    missing_fields INTEGER NOT NULL DEFAULT 0,
+    last_row_no INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'running',
+    stats_json TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE(source_sha256, source_kind)
+);
+"""),
 ]
 
 

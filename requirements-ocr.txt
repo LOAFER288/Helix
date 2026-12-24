@@ -1,0 +1,7 @@
+# 独立 OCR 环境（output/ocr-venv）直接依赖：2026-12-24 pip freeze 实测版本
+rapidocr-onnxruntime==1.2.3
+onnxruntime==1.32.0
+numpy==2.5.5
+pillow==13.0.0
+opencv-python==5.1.0.95
+pymupdf==2.3

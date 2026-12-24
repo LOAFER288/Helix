@@ -191,58 +191,36 @@ _BASE_RE = re.compile(r"[AUGCTI]", re.IGNORECASE)
 
 
 def strip_modification_notation(notation: str | None) -> dict[str, Any]:
-    """把带修饰记法的序列拆成 token，并尝试还原未修饰碱基串。
+    """把带修饰记法的序列拆成 token，并还原未修饰碱基串。
 
+    与 ModificationParser 共用同一分词规则（括号基团、UNA、反向 dT 等）；
     不修改原始记法；若还原碱基与另给的未修饰序列不一致，由上层 QC 标记冲突。
     """
     if not notation:
         return {"notation": "", "tokens": [], "plain_bases": "", "status": "empty"}
+    from nucleic.modifications import ModificationParser
+    parser = ModificationParser()
+    scan = parser.scan(notation)
     tokens: list[dict[str, Any]] = []
-    plain: list[str] = []
-    pos = 0
-    for match in _MOD_TOKEN_RE.finditer(notation):
-        if match.start() > pos:
-            gap = notation[pos:match.start()]
-            if gap.strip():
-                tokens.append({"raw": gap, "start": pos, "end": match.start(),
-                               "base": None, "modifiers": ["unknown_gap"], "status": "unknown"})
-                for ch in gap:
-                    if _BASE_RE.fullmatch(ch) and not ch.isspace():
-                        plain.append(ch.upper())
-        raw = match.group(0)
-        conj = _CONJUGATE_BASE_RE.fullmatch(raw)
-        bases = _BASE_RE.findall(raw)
-        base = conj.group(1).upper() if conj else (bases[-1].upper() if bases else None)
-        if base:
-            plain.append(base)
-        modifiers: list[str] = []
-        low = raw.lower()
-        if conj:
-            modifiers.append("conjugate_hmpNA")
-        elif low.startswith("m") or "o-me" in low or "omethyl" in low:
-            modifiers.append("2'-O-methyl")
-        if low.startswith("f") or "2'-f" in low or "fluoro" in low and "trifluoro" not in low:
-            modifiers.append("2'-fluoro")
-        if low.startswith("d") or "deoxy" in low:
-            modifiers.append("DNA")
-        if low.endswith("s") or low.endswith("+") or low.endswith("*") or "phosphorothioate" in low:
-            modifiers.append("phosphorothioate")
-        if "(" in raw and not bases and not conj:
-            modifiers.append("special_group")
-        status = "parsed" if base else ("special_group" if "(" in raw else "unknown")
-        tokens.append({"raw": raw, "start": match.start(), "end": match.end(),
-                       "base": base, "modifiers": modifiers, "status": status})
-        pos = match.end()
-    if pos < len(notation):
-        tail = notation[pos:]
-        tokens.append({"raw": tail, "start": pos, "end": len(notation),
-                       "base": None, "modifiers": ["unknown_gap"], "status": "unknown"})
-        plain.extend(ch.upper() for ch in tail if _BASE_RE.fullmatch(ch))
+    plain = "".join((ev.get("plain") or "") for ev in scan)
+    for ev in scan:
+        status = "parsed"
+        if ev["kind"] in ("unknown_group", "unknown_char"):
+            status = "unknown"
+        elif ev["kind"] in ("conjugate", "abasic", "inv_base", "base_group"):
+            status = "parsed"
+        raw = ev["raw"]
+        tokens.append({
+            "raw": raw, "start": ev["start"], "end": ev["end"],
+            "base": ev.get("base"), "modifiers": ev.get("mods") or (
+                [ev.get("code")] if ev.get("code") else []),
+            "position": ev.get("position"), "status": status,
+        })
     unknown = [t for t in tokens if t["status"] == "unknown"]
     return {
         "notation": notation,
         "tokens": tokens,
-        "plain_bases": "".join(plain),
+        "plain_bases": plain,
         "status": "needs_review" if unknown else "parsed",
     }
 

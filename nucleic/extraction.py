@@ -84,16 +84,50 @@ def _add_source_and_evidence(store: Store, *, publication_id: int | None, role: 
     return src_id, ev_key
 
 
+def _looks_like_header_row(row: list[str]) -> bool:
+    cells = [c.strip() for c in row if c and str(c).strip()]
+    if not cells:
+        return False
+    numeric_like = sum(1 for c in cells if re.fullmatch(r"[-+]?\d+(?:\.\d+)?%?", c))
+    if numeric_like > 0:
+        return False
+    return len(cells) >= 1 and all(len(c) <= 40 for c in cells)
+
+
 def _parse_table_rows(rows: list[list[str]]) -> dict[str, Any]:
-    """保留多层表头、行列与脚注线索，不合并或推断空单元格。"""
+    """保留多层表头、行列与脚注线索，不合并空单元格、不猜测缺失单元格。"""
     if not rows:
-        return {"header": [], "body": [], "footnotes": []}
-    header = rows[0]
-    body = rows[1:]
+        return {"header": [], "body": [], "footnotes": [], "header_layers": [],
+                "row_shift_risk": False, "risks": []}
+    header_layers = [rows[0]]
+    idx = 1
+    while idx < len(rows) and idx <= 3 and _looks_like_header_row(rows[idx]):
+        header_layers.append(rows[idx])
+        idx += 1
+    width = max(len(r) for r in header_layers)
+    header: list[str] = []
+    for j in range(width):
+        parts: list[str] = []
+        for layer in header_layers:
+            val = (layer[j] if j < len(layer) else "").strip() if layer else ""
+            if val and val not in parts:
+                parts.append(val)
+        header.append(" / ".join(parts))
+    body = rows[idx:]
     footnotes = [r for r in body if any(re.search(r"(?i)(note|footnote|sd|standard deviation|注|平均|标准差)", c) for c in r)
                  and sum(bool(re.search(r"\d", c)) for c in r) <= 1]
     data_rows = [r for r in body if r not in footnotes and any(c.strip() for c in r)]
-    return {"header": header, "body": data_rows, "footnotes": footnotes}
+    risks: list[dict[str, Any]] = []
+    for r_i, row in enumerate(data_rows, start=idx + 2):
+        if len(row) != len(header):
+            risks.append({"row": r_i, "reason": "column_count_mismatch",
+                          "expected": len(header), "got": len(row), "cells": row})
+        elif any(not str(c).strip() for c in row):
+            risks.append({"row": r_i, "reason": "empty_cell", "cells": row})
+        elif any(str(c).strip() for c in row) and not str(row[0]).strip():
+            risks.append({"row": r_i, "reason": "first_cell_empty_possible_shift", "cells": row})
+    return {"header": header, "body": data_rows, "footnotes": footnotes,
+            "header_layers": header_layers, "row_shift_risk": bool(risks), "risks": risks}
 
 
 def _metric_type(name: str) -> str:
@@ -123,7 +157,8 @@ def _compound_id_from(text: str) -> str | None:
 
 def _strand_candidates_from_text(text: str, *, evidence_key: str,
                                  source_version_id: int, parser: ModificationParser,
-                                 default_gene: str | None = None) -> list[dict[str, Any]]:
+                                 default_gene: str | None = None,
+                                 evidence_confidence: str = "native") -> list[dict[str, Any]]:
     """从正文/表格文本提取带修饰记法的序列候选（禁止自动纠错）。"""
     out: list[dict[str, Any]] = []
     seen: set[tuple[str, str]] = set()
@@ -150,6 +185,7 @@ def _strand_candidates_from_text(text: str, *, evidence_key: str,
             "unknown_modifiers": mod_result["unknowns"],
             "mod_sequence_inconsistent": seq_conflict,
             "evidence_id": evidence_key,
+            "evidence_confidence": evidence_confidence,
             "relation_basis": None,
             "target_gene": default_gene,
         }, scope="strand")
@@ -160,6 +196,7 @@ def _strand_candidates_from_text(text: str, *, evidence_key: str,
             "seq_id_no": None, "compound_id": _compound_id_from(text[max(0, m.start() - 120):m.end()]),
             "mod_result": mod_result, "target_gene": default_gene,
             "evidence_key": evidence_key, "source_version_id": source_version_id,
+            "evidence_confidence": evidence_confidence,
             "evidence_text": m.group(0), "qc_issues": qc,
             "qc_grade": quality_grade(qc), "risk_tags": risk_tags(qc), "qc_scope": "strand",
         })
@@ -224,11 +261,26 @@ def _table_measurement_candidates(tables: list[dict[str, Any]], *, evidence_key_
                                   source_version_id: int, profile: dict[str, Any],
                                   default_gene: str | None = None,
                                   default_cell: str | None = None,
-                                  context: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+                                  context: dict[str, Any] | None = None,
+                                  issues_out: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
     context = context or {}
     out: list[dict[str, Any]] = []
     for tab in tables:
-        parsed = _parse_table_rows(tab["rows"])
+        parsed = _parse_table_rows(tab["rows"]) if tab.get("rows") else {
+            "header": tab.get("header", []), "body": [], "footnotes": [], "row_shift_risk": False, "risks": []}
+        if tab.get("row_shift_risk") or parsed.get("row_shift_risk"):
+            if issues_out is not None:
+                issues_out.append({
+                    "table_id": tab.get("table_id"),
+                    "physical_page": tab.get("physical_page"),
+                    "reason": "row_shift_or_missing_cell_risk",
+                    "risks": tab.get("risks") or parsed.get("risks"),
+                    "payload": {"header": parsed.get("header"),
+                                "rows_preview": (tab.get("rows") or [])[:5],
+                                "raw_body": tab.get("raw_body"),
+                                "raw_tokens": (tab.get("raw_tokens") or [])[:80]},
+                })
+            continue  # 不对存在错位风险的表格生成测量数据，转人工审查
         header = parsed["header"]
         caption = tab.get("caption") or ""
         header_text = " | ".join(header)
@@ -273,6 +325,7 @@ def _table_measurement_candidates(tables: list[dict[str, Any]], *, evidence_key_
                     continue
                 raw_name = metric_label if is_wide else col_name
                 ev_key = evidence_key_fn(tab, r_idx, c_idx, row_text)
+                ev_conf = "ocr_low_confidence" if tab.get("ocr") else "native"
                 qc = run_qc({
                     "raw_value": value_text, "numeric_value": num,
                     "raw_unit": "%" if m_type.endswith("percent") else None,
@@ -284,8 +337,9 @@ def _table_measurement_candidates(tables: list[dict[str, Any]], *, evidence_key_
                     "delivery_method_raw": context.get("delivery_method_raw"),
                     "assay_definition": context.get("assay_method_raw"),
                     "target_gene": gene,
-                    "evidence_id": ev_key, "relation_basis": "table_column_compound_id",
-                    "table_row_shift_risk": False,
+                    "evidence_id": ev_key, "evidence_confidence": ev_conf,
+                    "relation_basis": "table_column_compound_id",
+                    "table_row_shift_risk": bool(tab.get("row_shift_risk")),
                 }, scope="measurement")
                 out.append({
                     "compound_id": compound, "table_id": tab.get("table_id"),
@@ -301,6 +355,7 @@ def _table_measurement_candidates(tables: list[dict[str, Any]], *, evidence_key_
                     "delivery_method_raw": context.get("delivery_method_raw"),
                     "target_gene": gene,
                     "evidence_key": ev_key, "evidence_text": row_text,
+                    "evidence_confidence": ev_conf,
                     "qc_issues": qc, "qc_grade": quality_grade(qc), "risk_tags": risk_tags(qc),
                 })
     return out
@@ -322,6 +377,21 @@ def extract_patent(
     pdf = Path(pdf_path)
     inspection = inspect_pdf(pdf)
     page_range = tuple(profile["page_range"]) if profile.get("page_range") else None
+    if ocr_adapter is None and profile.get("use_local_ocr"):
+        try:
+            from nucleic.ocr import OCRClient
+            client = OCRClient()
+            base_adapter = client.page_adapter(pdf)
+            selected_pages = profile.get("ocr_pages") or []
+            selected_set = {int(x) for x in selected_pages} if selected_pages else None
+
+            def ocr_adapter(page, pno, path):  # type: ignore[misc]
+                if selected_set is not None and int(pno) not in selected_set:
+                    return {"text": "", "status": "not_selected", "lines": [],
+                            "cache_key": None, "nucleotide_hints": []}
+                return base_adapter(page, pno, path)
+        except Exception:
+            ocr_adapter = None
     pages = extract_pdf_pages(pdf, page_range=page_range, ocr_adapter=ocr_adapter)
     all_text = "\n".join(p["text"] for p in pages["pages"])
     meta = detect_patent_metadata(all_text, pdf.name)
@@ -346,6 +416,7 @@ def extract_patent(
     measurements: list[dict[str, Any]] = []
     evidence_log: list[str] = []
     low_confidence_pages: list[int] = []
+    table_issues: list[dict[str, Any]] = []
 
     # 第一层：PDF 原生文本与表格；ST.25 序列表常跨页，先合并全页文本再按偏移映射回物理页
     native_pages = [p for p in pages["pages"] if p["confidence"] == "native"]
@@ -390,17 +461,32 @@ def extract_patent(
             )
             evidence_log.append(ev_key)
             continue
-        ev_key = store.add_evidence(
-            pdf_source_id, raw_text=text, extraction_method="pdf_text_layer",
-            confidence="ocr_low_confidence" if page["ocr_used"] else "native",
-            physical_page=pno, printed_page=page["printed_page"],
-        )
+        ocr_used = bool(page.get("ocr_used"))
+        if ocr_used:
+            ocr_info = page.get("ocr") or {}
+            method = "pdf_text_layer+ocr_local" if "\n[OCR_LOW_CONFIDENCE]\n" in text else "pdf_ocr_local"
+            ev_key = store.add_evidence(
+                pdf_source_id, raw_text=text, extraction_method=method,
+                confidence="ocr_low_confidence", physical_page=pno,
+                printed_page=page["printed_page"],
+                bbox_json=json_dump({"ocr_cache_key": ocr_info.get("cache_key"),
+                                     "ocr_engine": ocr_info.get("engine"),
+                                     "ocr_status": ocr_info.get("status"),
+                                     "ocr_error": ocr_info.get("error")}),
+            )
+        else:
+            ev_key = store.add_evidence(
+                pdf_source_id, raw_text=text, extraction_method="pdf_text_layer",
+                confidence="ocr_low_confidence" if page["ocr_used"] else "native",
+                physical_page=pno, printed_page=page["printed_page"],
+            )
         evidence_log.append(ev_key)
-        if page["confidence"] == "native":
+        if page["confidence"] == "native" or ocr_used:
+            ev_conf = "ocr_low_confidence" if ocr_used else "native"
             # ST.25 已跨页统一解析；此处仅提取正文/表格中的修饰序列
             sequences.extend(_strand_candidates_from_text(
                 text, evidence_key=ev_key, source_version_id=pdf_source_id,
-                parser=parser, default_gene=gene))
+                parser=parser, default_gene=gene, evidence_confidence=ev_conf))
             page_context = {**running_context,
                             **{k: v for k, v in extract_experiment_context(text).items() if v}}
             captions = [ln.strip() for ln in text.splitlines()
@@ -409,19 +495,27 @@ def extract_patent(
             if caption_cell:
                 page_context["cell_line_raw"] = caption_cell.group(1)
             tables = [{"table_id": t["table_id"], "rows": t["rows"], "physical_page": pno,
-                       "caption": " | ".join(captions)}
+                       "caption": " | ".join(captions), "ocr": bool(t.get("ocr")),
+                       "row_shift_risk": bool(t.get("row_shift_risk"))}
                       for t in page["tables"]]
-            if not tables:
+            if not tables and not ocr_used:
                 tables = parse_inline_text_table(text, page_no=pno)
+            table_ev_method = "pdf_ocr_table" if ocr_used else "pdf_native_table"
+            table_ev_conf = "ocr_low_confidence" if ocr_used else "native"
+            before_issues = len(table_issues)
             measurements.extend(_table_measurement_candidates(
                 tables,
-                evidence_key_fn=lambda t, r, c, rt, ek=ev_key, p=pno: store.add_evidence(
-                    pdf_source_id, raw_text=rt, extraction_method="pdf_native_table",
-                    confidence="native", physical_page=p, printed_page=page["printed_page"],
-                    table_id=t["table_id"], table_row=r, table_col=c),
+                evidence_key_fn=lambda t, r, c, rt, ek=ev_key, p=pno, ppage=page["printed_page"],
+                                       m=table_ev_method, cf=table_ev_conf, sid=pdf_source_id: store.add_evidence(
+                    sid, raw_text=rt, extraction_method=m,
+                    confidence=cf, physical_page=t.get("physical_page") or p,
+                    printed_page=ppage, table_id=t["table_id"], table_row=r, table_col=c),
                 source_version_id=pdf_source_id, profile=profile,
                 default_gene=gene, default_cell=page_context.get("cell_line_raw") or cell,
-                context=page_context))
+                context=page_context, issues_out=table_issues))
+            for issue in table_issues[before_issues:]:
+                issue["source_version_id"] = pdf_source_id
+                issue["publication_id"] = publication_id
 
     # ST.25 独立文本文件
     seq_path = Path(sequence_listing_path) if sequence_listing_path else None
@@ -473,12 +567,17 @@ def extract_patent(
             parser=parser, default_gene=gene))
         html_tables = [{"table_id": f"html_t{idx}", "rows": rows}
                        for idx, rows in enumerate(parsed_html["tables"], start=1)]
+        before_html_issues = len(table_issues)
         measurements.extend(_table_measurement_candidates(
             html_tables,
-            evidence_key_fn=lambda t, r, c, rt, ek=aux_ev: store.add_evidence(
-                aux_src_id, raw_text=rt, extraction_method="publisher_html_table",
+            evidence_key_fn=lambda t, r, c, rt, ek=aux_ev, aid=aux_src_id: store.add_evidence(
+                aid, raw_text=rt, extraction_method="publisher_html_table",
                 confidence="auxiliary_text", table_id=t["table_id"], table_row=r, table_col=c),
-            source_version_id=aux_src_id, profile=profile, default_gene=gene, default_cell=cell))
+            source_version_id=aux_src_id, profile=profile, default_gene=gene, default_cell=cell,
+            issues_out=table_issues))
+        for issue in table_issues[before_html_issues:]:
+            issue["source_version_id"] = aux_src_id
+            issue["publication_id"] = publication_id
 
     if text_fallback and not sequences and not measurements:
         _, ev_key = _add_source_and_evidence(
@@ -503,6 +602,7 @@ def extract_patent(
         "low_confidence_pages": low_confidence_pages,
         "sequences": sequences, "measurements": measurements,
         "relations": relations, "evidence_keys": evidence_log,
+        "table_issues": table_issues,
         "semantic_layer": semantic, "parser_version": PARSER_VERSION,
     }
     return result
@@ -566,9 +666,22 @@ def match_relations(sequences: list[dict[str, Any]], measurements: list[dict[str
 def persist_candidates(store: Store, bundle: dict[str, Any]) -> dict[str, Any]:
     """将候选包写入结构化库（原始值、标准化值、QC 与证据分离）。"""
     counts = {"compound": 0, "strand": 0, "mod_annotation": 0, "experiment": 0,
-              "measurement": 0, "relation": 0}
+              "measurement": 0, "relation": 0, "table_audit": 0}
     with connect(store.path) as conn:
+        for issue in bundle.get("table_issues") or []:
+            insert_row(conn, "table_audit", {
+                "source_version_id": issue.get("source_version_id"),
+                "publication_id": issue.get("publication_id"),
+                "table_id": issue.get("table_id"),
+                "physical_page": issue.get("physical_page"),
+                "reason": issue.get("reason") or "row_shift_risk",
+                "payload_json": json_dump({"risks": issue.get("risks"), **issue.get("payload", {})}),
+                "status": "pending_review", "created_at": utc_now(),
+            })
+            counts["table_audit"] += 1
         seq_by_cid: dict[str, list[int]] = {}
+        seqid_to_strand: dict[int, int] = {}
+        rev_by_cid: dict[str, int] = {}
         for idx, s in enumerate(bundle["sequences"]):
             cid = s.get("compound_id") or f"AUTO_{bundle['publication_id']}_{idx}"
             compound_id = conn.execute(
@@ -623,6 +736,9 @@ def persist_candidates(store: Store, bundle: dict[str, Any]) -> dict[str, Any]:
                     "created_at": utc_now(),
                 })
             seq_by_cid.setdefault(cid, []).append(strand_id)
+            rev_by_cid[cid] = rev_id
+            if s.get("seq_id_no") is not None:
+                seqid_to_strand[int(s["seq_id_no"])] = strand_id
 
         for m in bundle["measurements"]:
             cid = m.get("compound_id")
@@ -686,13 +802,38 @@ def persist_candidates(store: Store, bundle: dict[str, Any]) -> dict[str, Any]:
                 counts["relation"] += 1
         for rel in bundle["relations"]:
             if "pair" in rel:
+                sid_pair = rel.get("pair") or []
+                s_from = seqid_to_strand.get(int(sid_pair[0])) if len(sid_pair) == 2 else None
+                s_to = seqid_to_strand.get(int(sid_pair[1])) if len(sid_pair) == 2 else None
+                if not s_from or not s_to:
+                    continue
+                insert_row(conn, "relation", {
+                    "from_type": "strand", "from_id": s_from,
+                    "to_type": "strand", "to_id": s_to,
+                    "relation_type": "duplex_pair",
+                    "match_basis": rel.get("match_basis") or "adjacent_seq_id_plus_complementarity",
+                    "match_method": "deterministic_complementarity",
+                    "candidates_json": json_dump({"seq_id_pair": sid_pair,
+                                                  "edit_distance": rel.get("edit_distance"),
+                                                  "note": rel.get("note")}),
+                    "conflict": rel.get("conflict"), "status": rel.get("status", "candidate"),
+                    "created_at": utc_now(),
+                })
+                counts["relation"] += 1
                 continue
+            cid = rel.get("compound_id")
+            cand_ids = seq_by_cid.get(cid, []) if cid else []
+            rid = rev_by_cid.get(cid) if cid else None
             insert_row(conn, "relation", {
-                "from_type": "compound_id", "from_id": 0, "to_type": "measurement_candidate",
-                "to_id": 0, "relation_type": "compound_seqid",
+                "from_type": "compound_revision" if rid else "compound_id",
+                "from_id": rid or 0,
+                "to_type": "strand" if cand_ids else "measurement_candidate",
+                "to_id": cand_ids[0] if cand_ids else 0,
+                "relation_type": "compound_seqid",
                 "match_basis": rel["match_basis"], "match_method": "deterministic",
-                "candidates_json": json_dump(rel["sequence_candidates"]),
-                "conflict": rel["conflict"], "status": rel["status"],
+                "candidates_json": json_dump({"compound_id": cid, "strand_ids": cand_ids,
+                                              "candidate_indices": rel.get("sequence_candidates", [])}),
+                "conflict": rel.get("conflict"), "status": rel.get("status", "candidate"),
                 "created_at": utc_now(),
             })
             counts["relation"] += 1

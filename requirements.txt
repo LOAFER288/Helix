@@ -16,3 +16,9 @@ plotly==7.2.0
 # 里程碑 B：真实专利 PDF 分层解析与 Excel/CSV 导入导出（本地确定性解析，无付费 API）
 pymupdf==2.3
 openpyxl==3.1.5
+
+# 可选：本地 OCR（不装入主环境，单独创建虚拟环境，见 docs/MILESTONE_B_PLUS_REPORT.md）
+# 来源：PyPI 官方包（2026-12-24 实测安装于 output/ocr-venv，Python 3.13.14，Windows x64）
+# rapidocr-onnxruntime==1.2.3 + onnxruntime==1.32.0 运行 RapidOCR ONNX 模型（CPU）
+# 主环境需保留同版本 pymupdf==2.3（PyPI pymupdf 2.3 元包，Artifex，cp311-abi3-win_amd64，AGPL-3.0/商业双许可）
+# OCR 环境安装示例：python -m venv output/ocr-venv && output/ocr-venv/Scripts/pip install -r requirements-ocr.txt

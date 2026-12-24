@@ -29,7 +29,7 @@ class TestDatabase(unittest.TestCase):
         info = integrity_check(self.db)
         self.assertEqual(info["integrity"], "ok")
         self.assertEqual(info["foreign_key_violations"], [])
-        self.assertEqual(info["schema_version"], 1)
+        self.assertEqual(info["schema_version"], 4)
         for table in ("patent_family", "patent_publication", "source_version", "evidence",
                       "gene", "transcript", "compound", "compound_revision", "strand",
                       "mod_annotation", "experiment", "measurement", "relation",

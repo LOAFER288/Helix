@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import csv
 import html as html_mod
+import json
 from html.parser import HTMLParser
 import re
 import xml.etree.ElementTree as ET
@@ -84,14 +85,50 @@ def inspect_pdf(path: str | Path, *, min_text_chars: int = 80) -> dict[str, Any]
     return result
 
 
+def _call_ocr_adapter(ocr_adapter: Callable, page: Any, pno: int, path: str | Path) -> Any:
+    try:
+        return ocr_adapter(page, pno, str(path))
+    except TypeError:
+        return ocr_adapter(page)
+
+
+_OCR_TABLE_CAPTION_RE = re.compile(r"(?:^|\n)\s*(?:表|Table)\s*\d+", re.IGNORECASE)
+
+
+def _rows_from_ocr_lines(lines: list[dict[str, Any]]) -> list[list[str]]:
+    """把 OCR 行按纵坐标聚成行（保留原有文本框文本，不猜测拆分合并单元格）。"""
+    if not lines:
+        return []
+    items = [l for l in lines if str(l.get("text") or "").strip() and l.get("bbox")]
+    if not items:
+        return []
+    heights = [max(1.0, float(l["bbox"][3]) - float(l["bbox"][1])) for l in items]
+    med_h = sorted(heights)[len(heights) // 2]
+    items.sort(key=lambda l: ((float(l["bbox"][1]) + float(l["bbox"][3])) / 2.0, float(l["bbox"][0])))
+    grouped: list[dict[str, Any]] = []
+    for line in items:
+        cy = (float(line["bbox"][1]) + float(line["bbox"][3])) / 2.0
+        if grouped and abs(cy - grouped[-1]["cy"]) <= med_h * 0.6:
+            grouped[-1]["lines"].append(line)
+            grouped[-1]["cy"] = sum((float(x["bbox"][1]) + float(x["bbox"][3])) / 2.0
+                                    for x in grouped[-1]["lines"]) / len(grouped[-1]["lines"])
+        else:
+            grouped.append({"cy": cy, "lines": [line]})
+    rows: list[list[str]] = []
+    for g in grouped:
+        cells = [str(l["text"]).strip() for l in sorted(g["lines"], key=lambda l: float(l["bbox"][0]))]
+        rows.append([c for c in cells if c])
+    return rows
+
+
 def extract_pdf_pages(
     path: str | Path,
     *,
     page_range: tuple[int, int] | None = None,
-    ocr_adapter: Callable[[Any], str] | None = None,
+    ocr_adapter: Callable | None = None,
     include_tables: bool = True,
 ) -> dict[str, Any]:
-    """提取选定页文本与原生表格；仅对标记缺文本页调用可选局部 OCR，并标低置信度。"""
+    """提取选定页文本与原生表格；仅对标记缺文本页按需调用局部 OCR，并标低置信度。"""
     _require_pymupdf()
     doc = pymupdf.open(str(path))
     total = len(doc)
@@ -107,10 +144,17 @@ def extract_pdf_pages(
         chars = len(text.strip())
         confidence = "native" if chars >= 80 else ("mixed" if chars > 0 else "missing_text")
         ocr_used = False
+        ocr_info: dict[str, Any] | None = None
         if chars < 80 and ocr_adapter is not None:
-            ocr_text = ocr_adapter(page) or ""
+            raw_ocr = _call_ocr_adapter(ocr_adapter, page, pno, path)
+            if isinstance(raw_ocr, dict):
+                ocr_text = str(raw_ocr.get("text") or "")
+                ocr_info = {k: v for k, v in raw_ocr.items() if k != "text"}
+            else:
+                ocr_text = raw_ocr or ""
+                ocr_info = {}
             if ocr_text.strip():
-                text = text + "\n[OCR_LOW_CONFIDENCE]\n" + ocr_text
+                text = (text + "\n[OCR_LOW_CONFIDENCE]\n" + ocr_text) if text.strip() else ocr_text
                 ocr_used = True
                 confidence = "ocr_low_confidence"
         tables: list[dict[str, Any]] = []
@@ -123,14 +167,28 @@ def extract_pdf_pages(
                     tables.append({
                         "table_id": f"p{pno}_t{tidx}", "physical_page": pno,
                         "bbox": bbox, "rows": [[c if c is not None else "" for c in row] for row in extracted],
+                        "ocr": False,
                     })
             except Exception:  # 版面损坏时保留文本，不伪造表格
                 tables = []
+        if ocr_used and include_tables and ocr_info and ocr_info.get("lines"):
+            # 仅在 OCR 页出现明确表题（表N / Table N）且具备多行多列结构时才生成 OCR 表格候选；
+            # 其余 OCR 页只保留原始行与坐标（证据/审核用），避免把正文段落误判成表格。
+            if _OCR_TABLE_CAPTION_RE.search(ocr_text or ""):
+                rows = _rows_from_ocr_lines(ocr_info["lines"])
+                if len(rows) >= 3 and sum(1 for r in rows if len(r) >= 2) >= 3:
+                    tables.append({
+                        "table_id": f"p{pno}_ocr_t1", "physical_page": pno, "bbox": None,
+                        "rows": rows, "ocr": True,
+                        "ocr_table_count_in_page": len(_OCR_TABLE_CAPTION_RE.findall(ocr_text or "")),
+                        "cache_key": ocr_info.get("cache_key"),
+                    })
         pages.append({
             "physical_page": pno, "printed_page": printed_page_marker(text),
             "text": text, "confidence": confidence, "ocr_used": ocr_used,
             "needs_review": confidence != "native", "tables": tables,
             "image_count": len(page.get_images(full=True)),
+            "ocr": ocr_info,
         })
     doc.close()
     return {"path": str(path), "page_range": [start, end], "pages": pages,
@@ -347,8 +405,21 @@ def parse_tabular(path: str | Path, *, max_rows: int = 200000) -> dict[str, Any]
     return {"path": str(p), "sheets": sheets, "parser_version": PARSER_VERSION}
 
 
+def _split_delimited_row(raw: str) -> list[str]:
+    """按显式分隔符（制表符/竖线）保留空单元格，避免缺格导致后续整行错位。"""
+    if "\t" in raw:
+        return [c.strip() for c in raw.split("\t")]
+    if "|" in raw:
+        return [c.strip() for c in raw.split("|")]
+    return [c.strip() for c in re.split(r"\s{2,}", raw) if c.strip()]
+
+
 def parse_inline_text_table(text: str, *, page_no: int) -> list[dict[str, Any]]:
-    """解析纯文本排版的内联表格（如中文专利说明书中的“表4”数值行），保留表题、表头与行号。"""
+    """解析纯文本排版的内联表格（如中文专利说明书中的“表4”数值行）。
+
+    保留表题、表头、行号；遇到缺格/列数不一致时设置 row_shift_risk 并拒绝切分，
+    绝不把缺失单元格后的数据静默错位到其他化合物列。
+    """
     lines = text.splitlines()
     tables: list[dict[str, Any]] = []
     caption_re = re.compile(r"(?i)^\s*(表\s*\d+|Table\s*\d+)(?![\d])")
@@ -362,23 +433,32 @@ def parse_inline_text_table(text: str, *, page_no: int) -> list[dict[str, Any]]:
         # 在标题后 1–4 行寻找列标题或数值数据行
         best_header: list[str] | None = None
         body: list[list[str]] = []
+        risks: list[dict[str, Any]] = []
+        delim = "\t" in "\n".join(lines[idx + 1: idx + 8]) or "|" in "\n".join(lines[idx + 1: idx + 8])
         start = idx + 1
-        for j in range(idx + 1, min(len(lines), idx + 7)):
+        for j in range(idx + 1, min(len(lines), idx + 12)):
             raw = lines[j].strip()
             if not raw or re.match(r"^\[\d{4}\]", raw):
                 continue
-            cells = [c.strip() for c in re.split(r"\s*\|\s*|\t|\s{2,}", raw) if c.strip()]
-            if len(cells) < 3:
+            cells = _split_delimited_row(raw)
+            if len(cells) < 2:
                 continue
             numbers = sum(1 for c in cells if re.fullmatch(r"-?\d+(?:\.\d+)?%?", c))
-            if numbers >= 2 and best_header:
-                body.append(cells)
-            elif best_header is None and numbers <= 1 and len(cells) >= 3:
+            if best_header is None and numbers <= 1 and len(cells) >= 2:
+                if any(not c.strip() for c in cells):
+                    risks.append({"line": j + 1, "reason": "missing_header_cell", "cells": cells})
                 best_header = cells
                 start = j + 1
-            elif numbers >= 2 and best_header is None:
-                # 无表头行时不能安全建立行列语义，跳过
-                break
+            elif best_header is not None and (numbers >= 1 or not delim):
+                if len(cells) != len(best_header):
+                    risks.append({"line": j + 1, "reason": "column_count_mismatch",
+                                  "expected": len(best_header), "got": len(cells), "cells": cells})
+                    body.append(cells)
+                else:
+                    if any(not c.strip() for c in cells):
+                        # 显式分隔符下出现空单元格：拒绝切分，避免缺失格后数据静默错位
+                        risks.append({"line": j + 1, "reason": "missing_cell", "cells": cells})
+                    body.append(cells)
             if body and not re.search(r"\d", raw):
                 break
         if best_header and body:
@@ -387,8 +467,11 @@ def parse_inline_text_table(text: str, *, page_no: int) -> list[dict[str, Any]]:
                 "physical_page": page_no,
                 "caption": line.strip(),
                 "header": best_header,
-                "rows": [best_header, *body],
-                "source_lines": [start, idx + 7],
+                "rows": [] if risks else [best_header, *body],
+                "row_shift_risk": bool(risks),
+                "risks": risks,
+                "raw_body": body,
+                "source_lines": [start, idx + 12],
             })
     # 列式排版：表头由首个含“\”或表头词的行与后续短列标行组成，单元格逐行排列
     for idx, line in enumerate(lines):
@@ -401,7 +484,7 @@ def parse_inline_text_table(text: str, *, page_no: int) -> list[dict[str, Any]]:
             continue
         toks: list[str] = []
         k = j
-        while k < len(lines) and len(toks) < 80:
+        while k < len(lines) and len(toks) < 120:
             s = lines[k].strip()
             if not s or re.match(r"^\[\d{4}\]", s):
                 k += 1
@@ -422,23 +505,234 @@ def parse_inline_text_table(text: str, *, page_no: int) -> list[dict[str, Any]]:
         compound_cols = sum(1 for h in header[1:] if re.fullmatch(r"(?i)(?:D|AD|SD|TRD|si)?\d{1,4}[A-Z]?", h))
         if compound_cols < 2 and not any("基因" in h or "sirna" in h.lower() for h in header):
             continue
-        usable = len(cells) - len(cells) % len(header)
-        chunks = [cells[i:i + len(header)] for i in range(0, usable, len(header))]
+        risks = []
+        if len(cells) % len(header) != 0:
+            risks.append({"line": idx + 1, "reason": "token_count_mismatch",
+                          "expected_multiple_of": len(header), "got": len(cells)})
+            chunks = []
+        else:
+            chunks = [cells[i:i + len(header)] for i in range(0, len(cells), len(header))]
+            # 每行首列必须是非数值标签；若首列为数字说明很可能缺格错位
+            for r_i, chunk in enumerate(chunks):
+                if not chunk or numeric_token(chunk[0]):
+                    risks.append({"line": idx + 1, "reason": "row_label_missing_or_shifted",
+                                  "row_index": r_i, "first_cell": chunk[0] if chunk else ""})
+                    break
         tables.append({
             "table_id": f"p{page_no}_col_{len(tables) + 1}",
             "physical_page": page_no,
             "caption": line.strip(),
             "header": header,
-            "rows": [list(header), *chunks],
+            "rows": [] if risks else [list(header), *chunks],
+            "row_shift_risk": bool(risks),
+            "risks": risks,
+            "raw_tokens": cells,
             "source_lines": [j + 1, k],
         })
     return tables
 
 
-def semantic_extract_interface(evidence: list[dict[str, Any]], model_adapter: Callable | None = None) -> dict[str, Any]:
-    """第三层复杂语义提取接口：未接入真实模型时明确返回待验证，不伪造结果。"""
-    return {
-        "status": "pending_verification" if model_adapter is None else "adapter_not_validated",
-        "evidence_count": len(evidence),
-        "note": "本阶段不调用真实 LLM；局部证据传入接口已预留，复杂语义提取待验证",
-    }
+SEMANTIC_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "required": ["records"],
+    "properties": {
+        "records": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "required": ["kind", "fields", "evidence_key", "evidence_quote"],
+                "properties": {
+                    "kind": {"enum": ["sequence", "modification", "experiment", "measurement", "relation"]},
+                    "fields": {"type": "object"},
+                    "evidence_key": {"type": "string"},
+                    "evidence_quote": {"type": "string"},
+                },
+            },
+        },
+    },
+}
+
+SEMANTIC_CACHE: dict[str, dict[str, Any]] = {}
+
+
+class SemanticTimeoutError(TimeoutError):
+    pass
+
+
+def _semantic_normalize(text: Any) -> str:
+    return re.sub(r"\s+", " ", str(text or "")).strip().lower()
+
+
+def _semantic_locator(evidence: list[dict[str, Any]], max_chars: int = 1500) -> list[dict[str, str]]:
+    """仅向模型提供局部证据窗口（原文片段 + 证据键），不发送整篇文档。"""
+    out = []
+    for item in evidence:
+        text = str(item.get("raw_text") or item.get("text") or "")
+        out.append({"evidence_key": str(item.get("evidence_key") or ""),
+                    "text": text[:max_chars]})
+    return out
+
+
+def validate_semantic_output(payload: Any, evidence: list[dict[str, Any]]) -> dict[str, Any]:
+    """结构化输出校验 + 原文证据绑定；任何字段无法在对应证据片段中逐字定位即拒绝。"""
+    errors: list[str] = []
+    accepted: list[dict[str, Any]] = []
+    rejected: list[dict[str, Any]] = []
+    if not isinstance(payload, dict) or not isinstance(payload.get("records"), list):
+        return {"valid": False, "errors": ["schema: missing records list"], "records": [], "rejected": []}
+    texts = {str(e.get("evidence_key") or ""): _semantic_normalize(e.get("raw_text") or e.get("text"))
+             for e in evidence}
+    allowed_kinds = set(SEMANTIC_SCHEMA["properties"]["records"]["items"]["properties"]["kind"]["enum"])
+    for idx, rec in enumerate(payload["records"]):
+        if not isinstance(rec, dict):
+            rejected.append({"index": idx, "reason": "record_not_object"}); continue
+        missing = [k for k in ("kind", "fields", "evidence_key", "evidence_quote") if k not in rec]
+        if missing:
+            rejected.append({"index": idx, "reason": f"missing_keys:{missing}"}); continue
+        if rec["kind"] not in allowed_kinds:
+            rejected.append({"index": idx, "reason": f"invalid_kind:{rec['kind']}"}); continue
+        if not isinstance(rec["fields"], dict):
+            rejected.append({"index": idx, "reason": "fields_not_object"}); continue
+        key = str(rec["evidence_key"])
+        if key not in texts:
+            rejected.append({"index": idx, "reason": "evidence_key_not_in_input"}); continue
+        source = texts[key]
+        quote = _semantic_normalize(rec["evidence_quote"])
+        if not quote or quote not in source:
+            rejected.append({"index": idx, "reason": "evidence_quote_not_found_in_evidence"}); continue
+        ungrounded = []
+        for fname, fval in rec["fields"].items():
+            if fval is None:
+                continue
+            needle = _semantic_normalize(fval if not isinstance(fval, (dict, list)) else json.dumps(fval, ensure_ascii=False))
+            if needle and needle not in source and _semantic_normalize(rec["evidence_quote"]) not in needle:
+                ungrounded.append(str(fname))
+        if ungrounded:
+            rejected.append({"index": idx, "reason": f"ungrounded_fields:{ungrounded}"}); continue
+        accepted.append(dict(rec))
+    if not accepted and payload["records"]:
+        errors.append("no records passed validation/evidence binding")
+    return {"valid": not rejected and not errors, "errors": errors, "records": accepted, "rejected": rejected}
+
+
+class OpenAICompatibleSemanticAdapter:
+    """真实模型适配器路径（OpenAI 兼容 chat/completions）；默认不产生任何付费调用。"""
+
+    def __init__(self, *, base_url: str = "https://api.deepseek.com", model: str = "deepseek-chat",
+                 api_key_env: str = "DEEPSEEK_API_KEY"):
+        self.base_url = base_url.rstrip("/")
+        self.model = model
+        self.api_key_env = api_key_env
+
+    def __call__(self, prompt: str, schema: dict[str, Any] | None = None) -> str:
+        import os
+        import urllib.request
+        api_key = os.environ.get(self.api_key_env)
+        if not api_key:
+            raise RuntimeError(f"missing API key env: {self.api_key_env}")
+        body = {
+            "model": self.model,
+            "messages": [
+                {"role": "system", "content": "只输出符合 JSON Schema 的 JSON；每个字段值必须逐字来自给定证据片段。"},
+                {"role": "user", "content": prompt + "\n输出 JSON Schema:\n" + json.dumps(schema or SEMANTIC_SCHEMA, ensure_ascii=False)},
+            ],
+            "response_format": {"type": "json_object"},
+            "temperature": 0,
+        }
+        req = urllib.request.Request(
+            f"{self.base_url}/chat/completions", data=json.dumps(body).encode("utf-8"),
+            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        return data["choices"][0]["message"]["content"]
+
+
+def semantic_extract_interface(
+    evidence: list[dict[str, Any]],
+    model_adapter: Callable | None = None,
+    *,
+    budget: dict[str, int] | None = None,
+    timeout_seconds: float = 30.0,
+    max_retries: int = 1,
+    cache: dict[str, dict[str, Any]] | None = None,
+    model_name: str = "unconfigured",
+    extra_instructions: str = "",
+) -> dict[str, Any]:
+    """第三层复杂语义提取接口（局部证据 → 结构化输出 → 校验 → 证据绑定 → 缓存/预算/重试）。
+
+    预算默认 0，未显式授权不会调用任何真实付费 API；使用 Mock 适配器验证时
+    `model_verified` 明确为 False，不冒充真实模型效果。
+    """
+    import concurrent.futures
+    import time
+
+    from nucleic import PARSER_VERSION
+    from nucleic.db import sha256_text
+
+    budget = dict(budget or {})
+    max_calls = max(0, int(budget.get("max_calls", 0)))
+    calls_used = int(budget.get("calls_used", 0))
+    locator = _semantic_locator(evidence)
+    prompt = (
+        "从以下专利局部证据片段提取结构化科研记录。只能使用片段中逐字出现的文本，"
+        "每条记录必须给出 evidence_key 与 evidence_quote（原文连续片段），禁止补全或推断未出现的信息。\n"
+        + (extra_instructions + "\n" if extra_instructions else "")
+        + json.dumps(locator, ensure_ascii=False)
+    )
+    cache_store = SEMANTIC_CACHE if cache is None else cache
+    cache_key = sha256_text(json.dumps(
+        {"model": model_name, "parser": PARSER_VERSION, "prompt": prompt,
+         "schema": SEMANTIC_SCHEMA}, ensure_ascii=False, sort_keys=True))[:40]
+    base = {"evidence_count": len(evidence), "calls_used": calls_used, "cache_hit": False,
+            "cache_key": cache_key, "schema": SEMANTIC_SCHEMA, "parser_version": PARSER_VERSION,
+            "model_name": model_name, "model_verified": False}
+    if cache_store.get(cache_key):
+        cached = dict(cache_store[cache_key])
+        cached.update({"cache_hit": True, "calls_used": 0, **{k: cached.get(k) for k in ("status",)}})
+        return cached
+    if model_adapter is None:
+        return {**base, "status": "pending_verification", "validated": False, "records": [], "rejected": [],
+                "note": "未提供模型适配器；局部证据输入与 Schema 已就绪，未调用真实模型"}
+    if calls_used >= max_calls:
+        return {**base, "status": "budget_exhausted", "validated": False, "records": [], "rejected": [],
+                "note": f"预算上限 max_calls={max_calls}，未发起调用（禁止无授权付费调用）"}
+    last_error = ""
+    attempts = 0
+    payload: Any = None
+    started = time.time()
+    for attempt in range(max_retries + 1):
+        attempts += 1
+        calls_used += 1
+        try:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as ex:
+                fut = ex.submit(model_adapter, prompt, SEMANTIC_SCHEMA)
+                raw = fut.result(timeout=timeout_seconds)
+            payload = json.loads(raw) if isinstance(raw, str) else raw
+            last_error = ""
+            break
+        except (concurrent.futures.TimeoutError, TimeoutError) as exc:
+            last_error = f"timeout:{timeout_seconds}s"
+        except Exception as exc:  # 适配器网络/格式错误，有限重试后放弃
+            last_error = f"{type(exc).__name__}: {exc}"
+        if calls_used >= max_calls:
+            break
+    elapsed_ms = int((time.time() - started) * 1000)
+    if last_error:
+        status = "timeout" if last_error.startswith("timeout") else "adapter_error"
+        return {**base, "status": status, "validated": False, "records": [], "rejected": [],
+                "calls_used": calls_used, "attempts": attempts, "elapsed_ms": elapsed_ms,
+                "note": f"模型调用失败（{last_error}），未生成任何无证据记录"}
+    check = validate_semantic_output(payload, evidence)
+    if not check["records"] and check["rejected"]:
+        status = "evidence_binding_failed"
+    elif check["rejected"]:
+        status = "partial"
+    else:
+        status = "ok"
+    result = {**base, "status": status, "validated": bool(check["records"]) if check["valid"] else False,
+              "records": check["records"], "rejected": check["rejected"], "errors": check["errors"],
+              "calls_used": calls_used, "attempts": attempts, "elapsed_ms": elapsed_ms,
+              "note": "Mock/自定义适配器路径验证通过；未经真实模型效果验证" if check["records"] else "校验或证据绑定未通过"}
+    if check["records"] and status in ("ok", "partial"):
+        cache_store[cache_key] = dict(result)
+    return result

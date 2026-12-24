@@ -1,28 +1,36 @@
-"""B6：Helix Streamlit 工作台的三个新页签。
+"""B6/B+：Helix Streamlit 工作台的三个新页签。
 
 小核酸数据库 / 专利提取工作台 / 人工审核工作台。
 仅使用独立研究 SQLite；所有原文证据可反向定位；不覆盖现有问答、管线、试验和日志功能。
+B+ 增强：有效修订版本展示与提交、候选与正式数据分区标识、官方参考数据独立分区、
+Excel/CSV 导入映射预览、证据重放状态、表格审查队列与 OCR 低置信度提示。
 """
 
 from __future__ import annotations
 
 import difflib
-import json
 import os
 import tempfile
 from pathlib import Path
 
 import streamlit as st
 
-from nucleic.db import connect, integrity_check, json_dump
+from nucleic.db import connect, integrity_check
 from nucleic.extraction import extract_patent, persist_candidates
-from nucleic.io_excel import export_from_store, export_rows, _export_rows
+from nucleic.io_excel import export_from_store, preview_import
 from nucleic.profiles import AVAILABLE_FIELDS, OUTPUT_FORMATS, PRESETS, REVIEW_POLICIES, make_profile, nl_to_profile
 from nucleic.qc import training_admission
+from nucleic.reference import (SOURCE_OFFICIAL, SOURCE_WEB_IMPORT, import_helix_rows,
+                              reference_summary, search_reference)
 from nucleic.store import Store
-from nucleic.tasks import TaskRunner, create_task, run_patent_extraction_task
+from nucleic.tasks import TaskRunner, create_task
 
 DEFAULT_NUCLEIC_DB = str(Path(__file__).resolve().parent.parent.parent / "output" / "milestone-b-runtime" / "nucleic_db.sqlite3")
+
+# 网页导入字段映射的候选目标字段
+IMPORT_TARGET_FIELDS = ("raw_sequence", "raw_mod_notation", "target_gene", "raw_value",
+                        "cell_line", "concentration_raw", "time_raw", "patent_publication",
+                        "compound_id", "modification_summary")
 
 
 def _store() -> Store:
@@ -39,13 +47,21 @@ def _evidence_for(store: Store, evidence_key: str) -> dict | None:
         return None
 
 
+def _origin_label(status: str | None) -> str:
+    if status in ("approved", "published"):
+        return "正式（已审核）"
+    if status in ("rejected", "conflict", "insufficient_evidence"):
+        return f"已处置（{status}）"
+    return "候选（未审核）"
+
+
 def render_database_workbench() -> None:
     st.subheader("小核酸结构化数据库")
     store = _store()
     info = integrity_check(store.path)
     c1, c2, c3, c4 = st.columns(4)
     counts = info["counts"]
-    c1.metric("序列链", counts.get("strand", 0))
+    c1.metric("序列链（含历史版本）", counts.get("strand", 0))
     c2.metric("实验", counts.get("experiment", 0))
     c3.metric("测量", counts.get("measurement", 0))
     c4.metric("原文证据", counts.get("evidence", 0))
@@ -54,10 +70,15 @@ def render_database_workbench() -> None:
     with connect(store.path) as conn:
         rows = [dict(r) for r in conn.execute("""
             SELECT s.id AS strand_id, s.role, s.seq_id_no, s.raw_sequence, s.normalized_sequence,
+                   COALESCE(s.effective_mod_notation, s.raw_mod_notation) AS effective_mod_notation,
                    s.raw_mod_notation, s.normalized_direction, s.quality_grade,
-                   cr.status, cr.qc_grade, c.source_compound_id, p.publication_number,
-                   m.raw_value, m.raw_unit, m.metric_type, ex.cell_line_raw,
-                   ex.concentration_raw, ex.time_raw, g.symbol AS target_gene
+                   cr.id AS revision_id, cr.revision_no, cr.status, cr.qc_grade,
+                   c.source_compound_id, p.publication_number,
+                   m.id AS measurement_id,
+                   COALESCE(m.effective_raw_value, m.raw_value) AS effective_raw_value,
+                   COALESCE(m.effective_raw_unit, m.raw_unit) AS effective_raw_unit,
+                   m.metric_type, ex.cell_line_raw, ex.concentration_raw, ex.time_raw,
+                   g.symbol AS target_gene
             FROM strand s
             JOIN compound_revision cr ON cr.id = s.compound_revision_id
             JOIN compound c ON c.id = cr.compound_id
@@ -65,17 +86,21 @@ def render_database_workbench() -> None:
             LEFT JOIN experiment ex ON ex.compound_revision_id = cr.id
             LEFT JOIN measurement m ON m.experiment_id = ex.id
             LEFT JOIN gene g ON g.id = ex.gene_id
+            WHERE cr.revision_no = (SELECT MAX(cr2.revision_no) FROM compound_revision cr2
+                                    WHERE cr2.compound_id = cr.compound_id)
             ORDER BY s.id DESC
         """)]
+    rows = [{**r, "数据性质": _origin_label(r["status"])} for r in rows]
 
+    st.markdown("**Helix 提取候选与人工审核数据（仅显示当前有效 revision）**")
     f1, f2, f3 = st.columns(3)
     q_seq = f1.text_input("按序列检索（子串）", key="n_db_seq")
     q_gene = f2.text_input("按靶基因检索", key="n_db_gene")
     q_pat = f3.text_input("按专利号检索", key="n_db_pat")
-    f4, f5 = st.columns(2)
+    f4, f5, f6 = st.columns(3)
     q_mod = f4.selectbox("按化学修饰筛选", ["全部", "有修饰记法", "无修饰记法"], key="n_db_mod")
     q_metric = f5.selectbox("按实验指标筛选", ["全部", "silencing_percent", "mrna_remaining_percent", "ic50"], key="n_db_metric")
-    q_status = st.selectbox("审核状态", ["全部", "normalized", "pending_review", "approved", "published", "rejected"], key="n_db_status")
+    q_status = f6.selectbox("数据性质", ["全部", "正式（已审核）", "候选（未审核）"], key="n_db_status")
 
     filtered = rows
     if q_seq:
@@ -85,20 +110,20 @@ def render_database_workbench() -> None:
     if q_pat:
         filtered = [r for r in filtered if q_pat.upper() in (r["publication_number"] or "").upper()]
     if q_mod == "有修饰记法":
-        filtered = [r for r in filtered if r["raw_mod_notation"]]
+        filtered = [r for r in filtered if r["effective_mod_notation"]]
     elif q_mod == "无修饰记法":
-        filtered = [r for r in filtered if not r["raw_mod_notation"]]
+        filtered = [r for r in filtered if not r["effective_mod_notation"]]
     if q_metric != "全部":
         filtered = [r for r in filtered if r["metric_type"] == q_metric]
     if q_status != "全部":
-        filtered = [r for r in filtered if r["status"] == q_status]
+        filtered = [r for r in filtered if r["数据性质"] == q_status]
 
     st.caption(f"符合条件 {len(filtered)} 条（原始字符串按文本展示，禁止科学计数法改写）")
     st.dataframe([{k: ("" if v is None else v) for k, v in r.items()} for r in filtered[:300]],
                  width="stretch", hide_index=True)
     if filtered:
         sel = st.selectbox("查看记录与证据", options=list(range(min(len(filtered), 300))),
-                           format_func=lambda i: f"#{filtered[i]['strand_id']} {filtered[i]['publication_number'] or ''} {filtered[i]['source_compound_id'] or ''} {(filtered[i]['normalized_sequence'] or '')[:24]}",
+                           format_func=lambda i: f"#{filtered[i]['strand_id']} {filtered[i]['publication_number'] or ''} {filtered[i]['source_compound_id'] or ''} [{filtered[i]['数据性质']}] {(filtered[i]['normalized_sequence'] or '')[:24]}",
                            key="n_db_sel")
         rec = filtered[sel]
         with st.expander("数据来源、审核状态与原文证据", expanded=True):
@@ -107,10 +132,11 @@ def render_database_workbench() -> None:
                 evs = [dict(r) for r in conn.execute("""
                     SELECT e.* FROM evidence e
                     JOIN observation_evidence oe ON oe.evidence_id = e.id
-                    WHERE (oe.entity_type='strand' AND oe.entity_id=?) OR (oe.entity_type='measurement' AND oe.entity_id=?)
-                    ORDER BY e.id LIMIT 5""", (rec["strand_id"], rec["strand_id"]))]
+                    WHERE (oe.entity_type='strand' AND oe.entity_id=?)
+                    ORDER BY e.id LIMIT 5""", (rec["strand_id"],))]
             for ev in evs:
-                st.markdown(f"**证据 `{ev['evidence_key']}`** · 物理页 {ev['physical_page']} · 印刷页 {ev['printed_page']} · 表 {ev['table_id']} · 置信度 {ev['confidence']} · 校验 {'OK' if _evidence_for(store, ev['evidence_key'])['checksum_ok'] else 'FAIL'}")
+                replay = _evidence_for(store, ev["evidence_key"])
+                st.markdown(f"**证据 `{ev['evidence_key']}`** · 物理页 {ev['physical_page']} · 印刷页 {ev['printed_page']} · 表 {ev['table_id']} · 置信度 {ev['confidence']} · 重放状态 {replay['status'] if replay else 'N/A'}")
                 st.code(ev["raw_text"][:1200], language=None)
         adm = training_admission({**rec, "sequence": rec["normalized_sequence"] or rec["raw_sequence"],
                                   "mod_annotations": bool(rec["raw_mod_notation"]),
@@ -118,6 +144,38 @@ def render_database_workbench() -> None:
                                   "review_status": rec["status"], "evidence_id": "present",
                                   "qc_grade": rec["qc_grade"]})
         st.caption(f"训练准入：{'通过' if adm['admitted'] else '未通过'} · 缺口 {adm['missing']}")
+
+    st.divider()
+    st.markdown("**表格风险审查队列（缺格/错行等异常表格不进入正式测量数据）**")
+    audits = store.find("table_audit", "1=1 ORDER BY id DESC LIMIT 50")
+    if audits:
+        st.dataframe([{k: a[k] for k in ("id", "table_id", "physical_page", "reason", "status", "created_at")}
+                      for a in audits], width="stretch", hide_index=True)
+    else:
+        st.caption("暂无表格风险记录")
+
+    st.divider()
+    st.markdown("**官方参考数据库（独立分区，不自动进入审核或训练集）**")
+    ref = reference_summary(store.path)
+    rc = ref["reference_by_source_type"]
+    k1, k2, k3, k4 = st.columns(4)
+    k1.metric("官方参考记录", rc.get(SOURCE_OFFICIAL, 0))
+    k2.metric("网页导入候选", rc.get(SOURCE_WEB_IMPORT, 0))
+    k3.metric("Helix 提取候选分区", rc.get("helix_candidate", 0))
+    k4.metric("正式库已审核链", ref["owner_reviewed_strands"])
+    st.caption(f"官方参考记录已审核数 {ref['official_auto_approved']}（应为 0）· 正式库序列链总数（含历史）{ref['formal_strand_total']} · 当前有效版本状态 {ref['formal_strands_by_revision_status']}")
+    r1, r2, r3 = st.columns(3)
+    ref_gene = r1.text_input("参考库：按靶基因检索", key="n_ref_gene")
+    ref_seq = r2.text_input("参考库：按序列子串检索", key="n_ref_seq")
+    ref_mod = r3.text_input("参考库：按修饰记法检索", key="n_ref_mod")
+    if st.button("检索官方参考数据", key="n_ref_search"):
+        hits = search_reference(store.path, source_type=SOURCE_OFFICIAL, target_gene=ref_gene or None,
+                                sequence=ref_seq or None, modification=ref_mod or None, limit=50)
+        st.session_state["n_ref_hits"] = hits
+    if st.session_state.get("n_ref_hits") is not None:
+        hits = st.session_state["n_ref_hits"]
+        st.caption(f"命中 {len(hits)} 条（最多显示 50 条；来源 official_reference，状态 unreviewed）")
+        st.dataframe(hits[:50], width="stretch", hide_index=True)
 
     st.divider()
     st.markdown("**数据导出**（导出范围与审核状态分离，未审核数据不会自动进入可信训练导出）")
@@ -136,9 +194,58 @@ def render_database_workbench() -> None:
                            file_name=Path(res["path"]).name, key="n_exp_dl")
 
 
+def _render_web_import(store: Store) -> None:
+    with st.expander("网页导入 Excel / CSV（字段映射 + 预览 + 导入候选分区）", expanded=False):
+        up = st.file_uploader("上传表格文件（.csv / .tsv / .xlsx）", type=["csv", "tsv", "xlsx"],
+                              key="n_table_upload")
+        if not up:
+            return
+        suffix = Path(up.name).suffix.lower()
+        tmpdir = Path(tempfile.mkdtemp(prefix="helix_import_"))
+        tmp_path = tmpdir / up.name
+        tmp_path.write_bytes(up.getvalue())
+        try:
+            parsed = preview_import(tmp_path, limit=20)
+        except Exception as exc:
+            st.error(f"表格解析失败：{type(exc).__name__}: {exc}")
+            return
+        cols = parsed["columns"]
+        st.caption(f"工作表 {parsed['sheet']} · 总行数 {parsed['total_rows']} · 文件 SHA-256 {parsed['file_sha256'][:16]}…")
+        st.markdown("**字段映射**（左侧为原始列名，右侧为 Helix 目标字段；不映射的列保留在原始行中）")
+        mapping: dict[str, str] = {}
+        mapping_cols = st.columns(3)
+        for i, col in enumerate(cols[:18]):
+            default = parsed["column_map"].get(col, col)
+            idx = IMPORT_TARGET_FIELDS.index(default) + 1 if default in IMPORT_TARGET_FIELDS else 0
+            choice = mapping_cols[i % 3].selectbox(
+                f"{col}", ["(忽略)"] + list(IMPORT_TARGET_FIELDS), index=idx, key=f"n_map_{col}_{i}")
+            if choice != "(忽略)":
+                mapping[col] = choice
+        try:
+            preview = preview_import(tmp_path, column_map=mapping, limit=20)
+        except Exception as exc:
+            st.error(f"映射后重新预览失败：{exc}")
+            return
+        st.caption(f"映射后缺失必需字段：{preview['missing_required_fields'] or '无'} · 重复行 {preview['duplicate_count']} · 问题记录 {len(preview['error_report'])}")
+        st.dataframe([{"源行": p["source_row"], "QC": p["qc_grade"], "风险": str(p["risk_tags"]),
+                       **{k: str(v) for k, v in p["mapped"].items()}} for p in preview["preview"]],
+                     width="stretch", hide_index=True)
+        if preview["error_report"]:
+            with st.expander("错误与风险明细"):
+                st.json(preview["error_report"][:30])
+        if st.button("导入为网页表格候选（参考分区，不自动审核）", key="n_import_candidates"):
+            # 重新解析并取全部行（预览默认只保留前 20 行）
+            full = preview_import(tmp_path, column_map=mapping, limit=max(parsed["total_rows"], 1))
+            res = import_helix_rows([{k: v for k, v in r["mapped"].items()} for r in full["preview"]],
+                                    store.path, source_type=SOURCE_WEB_IMPORT, source_name=up.name,
+                                    source_sha256=full["file_sha256"])
+            st.success(f"已导入候选 {res['imported_rows']} 行（重复跳过 {res['skipped_duplicates']}，失败 {res['failed_rows']}）；状态为未审核，不进入正式表")
+
+
 def render_extraction_workbench() -> None:
     st.subheader("专利提取工作台")
     store = _store()
+    _render_web_import(store)
     left, right = st.columns([1, 1])
     with left:
         preset = st.selectbox("提取预设配置", list(PRESETS.keys()),
@@ -148,7 +255,8 @@ def render_extraction_workbench() -> None:
             page_txt = st.text_input("页码范围（如 1-20，留空为全部）", key="n_pages")
             fmt = st.selectbox("输出格式", OUTPUT_FORMATS, key="n_ofmt")
             policy = st.selectbox("审核策略", REVIEW_POLICIES, key="n_policy")
-            use_ocr = st.checkbox("启用局部 OCR（当前环境无 OCR 引擎时输出低置信度标记）", key="n_ocr")
+            use_ocr = st.checkbox("启用局部 OCR（独立 OCR 环境；无引擎时标记低置信度）", key="n_ocr")
+            ocr_pages_txt = st.text_input("仅 OCR 指定页码（逗号分隔，如 10,11；留空为全部扫描页）", key="n_ocr_pages")
             html_fallback = st.checkbox("允许出版方辅助文本层（扫描件）", value=True, key="n_htmlfb")
         nl = st.text_area("自然语言任务描述（生成配置草案，本阶段不调用 LLM）", key="n_nl")
         if st.button("生成配置草案") and nl.strip():
@@ -176,6 +284,8 @@ def render_extraction_workbench() -> None:
                 if page_txt.strip() and "-" in page_txt:
                     a, b = page_txt.split("-", 1)
                     profile["page_range"] = [int(a.strip()), int(b.strip())]
+                if ocr_pages_txt.strip():
+                    profile["ocr_pages"] = [int(x) for x in ocr_pages_txt.replace("，", ",").split(",") if x.strip().isdigit()]
                 task_id = f"extract_{pdf_path.stem}_{len(store.find('extraction_task')) + 1}"
                 try:
                     if suffix == ".pdf":
@@ -192,6 +302,7 @@ def render_extraction_workbench() -> None:
                             "evidence_keys": len(bundle["evidence_keys"]),
                             "sequence_candidates": len(bundle["sequences"]),
                             "measurement_candidates": len(bundle["measurements"]),
+                            "table_issues": bundle.get("table_issues", [])[:10],
                         }
                     else:
                         st.warning("独立 ST.25/ST.26 文件请通过命令行或 ST.26 附件配合 PDF 导入")
@@ -206,6 +317,8 @@ def render_extraction_workbench() -> None:
             sel_t = st.selectbox("查看任务日志", [t["task_id"] for t in tasks], key="n_task_sel")
             trow = next(t for t in tasks if t["task_id"] == sel_t)
             st.json({"progress": trow["progress_json"], "limits": trow["limits_json"]})
+            if trow.get("error"):
+                st.error(f"任务错误：{trow['error']}")
             logs = store.find("task_log", "task_id=? ORDER BY id DESC LIMIT 20", (trow["id"],))
             for lg in logs:
                 st.caption(f"[{lg['level']}] {lg['step']}: {lg['message']}")
@@ -215,7 +328,8 @@ def render_extraction_workbench() -> None:
         if st.session_state.get("n_last_bundle"):
             st.success("本次提取完成")
             st.json(st.session_state["n_last_bundle"])
-        st.caption("提示：扫描型 PDF 未安装本地 OCR 引擎时会标记低置信度并进入人工审核，不会作为可信科研数据发布。")
+        st.caption("提示：扫描型 PDF 未启用/缺少本地 OCR 时会标记低置信度并进入人工审核，不会作为可信科研数据发布。")
+        st.caption("OCR 输出仅作为低置信度候选：保留坐标、页码、引擎版本与缓存；对疑似核苷酸逐字符给出人工核对提示，不自动改写碱基。")
 
 
 def render_review_workbench() -> None:
@@ -223,17 +337,26 @@ def render_review_workbench() -> None:
     store = _store()
     with connect(store.path) as conn:
         revs = [dict(r) for r in conn.execute("""
-            SELECT cr.id AS revision_id, cr.status, cr.qc_grade, cr.risk_tags_json,
-                   c.source_compound_id, p.publication_number, s.id AS strand_id,
-                   s.raw_sequence, s.normalized_sequence, s.raw_mod_notation,
-                   s.normalized_direction, e.evidence_key, e.raw_text, e.physical_page, e.printed_page,
+            SELECT cr.id AS revision_id, cr.revision_no, cr.status, cr.qc_grade, cr.risk_tags_json,
+                   cr.parent_revision_id, c.source_compound_id, p.publication_number,
+                   s.id AS strand_id, s.raw_sequence,
+                   COALESCE(s.effective_mod_notation, s.raw_mod_notation) AS effective_mod_notation,
+                   s.raw_mod_notation, s.normalized_sequence, s.normalized_direction,
+                   m.id AS measurement_id,
+                   COALESCE(m.effective_raw_value, m.raw_value) AS effective_raw_value,
+                   COALESCE(m.effective_raw_unit, m.raw_unit) AS effective_raw_unit,
+                   e.evidence_key, e.raw_text, e.physical_page, e.printed_page,
                    e.table_id, e.confidence
             FROM compound_revision cr
             JOIN compound c ON c.id = cr.compound_id
             LEFT JOIN patent_publication p ON p.id = c.publication_id
             LEFT JOIN strand s ON s.compound_revision_id = cr.id
+            LEFT JOIN experiment ex ON ex.compound_revision_id = cr.id
+            LEFT JOIN measurement m ON m.experiment_id = ex.id
             LEFT JOIN observation_evidence oe ON oe.entity_type='strand' AND oe.entity_id=s.id
             LEFT JOIN evidence e ON e.id = oe.evidence_id
+            WHERE cr.revision_no = (SELECT MAX(cr2.revision_no) FROM compound_revision cr2
+                                    WHERE cr2.compound_id = cr.compound_id)
             ORDER BY cr.id DESC LIMIT 200""")]
     if not revs:
         st.info("暂无审核候选。先在“专利提取工作台”导入并提取真实专利。")
@@ -250,38 +373,47 @@ def render_review_workbench() -> None:
         st.info("当前范围无记录")
         return
     idx = st.selectbox("选择审核记录", list(range(len(revs))),
-                       format_func=lambda i: f"#{revs[i]['revision_id']} {revs[i]['publication_number'] or ''} {revs[i]['source_compound_id'] or ''} {(revs[i]['raw_sequence'] or '')[:22]}",
+                       format_func=lambda i: f"#{revs[i]['revision_id']} v{revs[i]['revision_no']} {revs[i]['publication_number'] or ''} {revs[i]['source_compound_id'] or ''} [{_origin_label(revs[i]['status'])}] {(revs[i]['raw_sequence'] or '')[:22]}",
                        key="n_rev_sel")
     rec = revs[idx]
+    st.caption(f"数据性质：{_origin_label(rec['status'])} · 当前有效 revision v{rec['revision_no']}"
+               + (f"（由修订 v{rec['parent_revision_id']} 生成）" if rec.get("parent_revision_id") else ""))
     left, right = st.columns(2)
     with left:
-        st.markdown("**原文证据（可反查）**")
+        st.markdown("**原文证据（可反查，与候选结果并排核对）**")
         ev = _evidence_for(store, rec["evidence_key"]) if rec["evidence_key"] else None
         st.caption(f"证据 {rec['evidence_key']} · 物理页 {rec['physical_page']} · 印刷页 {rec['printed_page']} · 表 {rec['table_id']} · 置信度 {rec['confidence']}")
         if ev:
-            st.caption(f"原件哈希 {ev['source_version']['sha256'][:16]}… · 校验 {'通过' if ev['checksum_ok'] else '失败'}")
+            st.caption(f"原件哈希 {ev['source_version']['sha256'][:16]}… · 库内校验 {'通过' if ev['checksum_ok'] else '失败'} · 原文重放 {ev['status']}")
         st.code((ev["raw_text"] if ev else rec["raw_text"] or "")[:2500])
     with right:
-        st.markdown("**提取结果与核对**")
-        st.text_input("原始序列（只读）", value=rec["raw_sequence"] or "", disabled=True)
-        st.text_input("标准化序列", value=rec["normalized_sequence"] or "", key="n_rev_seq")
-        st.text_input("原始修饰记法（只读）", value=rec["raw_mod_notation"] or "", disabled=True)
+        st.markdown("**提取结果与人工修订**")
+        orig_seq = rec["normalized_sequence"] or ""
+        st.text_input("原始序列（只读）", value=rec["raw_sequence"] or "", disabled=True, key="n_rev_raw")
+        edit_seq = st.text_input("标准化/有效序列（可修改后提交修订）", value=orig_seq, key="n_rev_seq")
+        st.text_input("原始修饰记法（只读）", value=rec["raw_mod_notation"] or "", disabled=True, key="n_rev_rawmod")
+        edit_mod = st.text_input("有效修饰记法（可修改后提交修订）",
+                                 value=rec.get("effective_mod_notation") or rec["raw_mod_notation"] or "",
+                                 key="n_rev_mod")
+        st.text_input("当前有效测量值（可修改后提交修订）", value=rec.get("effective_raw_value") or "",
+                      key="n_rev_mval")
         st.caption(f"方向 {rec['normalized_direction']} · QC {rec['qc_grade']} · 风险 {rec['risk_tags_json']}")
-        if rec["raw_mod_notation"] and rec["normalized_sequence"]:
+        if edit_mod and edit_seq:
             from nucleic.modifications import ModificationParser
-            from nucleic.sequence import strip_modification_notation
-            parsed = ModificationParser().parse_notation(rec["raw_mod_notation"], rec["normalized_sequence"])
+            parsed = ModificationParser().parse_notation(edit_mod, edit_seq)
             st.caption(f"修饰注释 {len(parsed['annotations'])} 条 · 未知 {len(parsed['unknowns'])} · 覆盖 {parsed['coverage']} · 词典 {parsed['dict_version']}")
-            for a in parsed["annotations"][:15]:
-                st.caption(f"位置 {a['position']} · {a['raw_token']} → {a['standard_code']} ({a['category']})")
-        diff = list(difflib.ndiff((rec["raw_sequence"] or "").upper(), (st.session_state.get("n_rev_seq") or "").upper()))
+            st.dataframe([{"位置": a["position"], "token": a["raw_token"], "碱基": a["base"],
+                           "标准码": a["standard_code"], "类别": a["category"],
+                           "坐标": a["coordinate_type"], "来源": a["rule_source"]}
+                          for a in parsed["annotations"][:40]], width="stretch", hide_index=True)
+        diff = list(difflib.ndiff((orig_seq or "").upper(), (edit_seq or "").upper()))
         changes = [d for d in diff if d.startswith(("+ ", "- "))]
-        st.caption(f"逐字符差异：{len(changes)} 处")
+        st.caption(f"逐字符差异：{len(changes)} 处（序列长度 {len(orig_seq)} → {len(edit_seq or '')}）")
         if changes:
             st.code("".join(changes[:60]))
         reviewer = st.text_input("审核人", value="owner", key="n_reviewer")
         reason = st.text_area("审核依据 / 修改理由", key="n_reason")
-        c1, c2, c3 = st.columns(3)
+        c1, c2, c3, c4 = st.columns(4)
         if c1.button("审核通过", key="n_approve"):
             try:
                 store.review(entity_type="compound_revision", entity_id=rec["revision_id"],
@@ -301,6 +433,25 @@ def render_review_workbench() -> None:
                          reviewer=reviewer, decision="insufficient_evidence", reason=reason)
             st.warning("已标记证据不足")
             st.rerun()
+        if c4.button("提交人工修订", key="n_revise"):
+            fields: dict = {}
+            if (edit_seq or "").strip().upper() != (orig_seq or "").strip().upper():
+                fields["normalized_sequence"] = (edit_seq or "").strip().upper()
+            if (edit_mod or "").strip() != (rec["raw_mod_notation"] or "").strip():
+                fields["modification_notation"] = (edit_mod or "").strip()
+            new_mval = (st.session_state.get("n_rev_mval") or "").strip()
+            if rec.get("measurement_id") and new_mval and new_mval != (rec.get("effective_raw_value") or ""):
+                fields["measurements"] = {str(rec["measurement_id"]): {"raw_value": new_mval}}
+            if not fields:
+                st.warning("未检测到字段修改")
+            else:
+                try:
+                    new_rev = store.revise_revision(rec["revision_id"], reviewer=reviewer,
+                                                    reason=reason or "人工修订", revised_fields=fields)
+                    st.success(f"已生成新的有效修订版本 revision #{new_rev}（原版本保留为历史，需重新审核）")
+                    st.rerun()
+                except Exception as exc:
+                    st.error(f"修订失败：{exc}")
     st.divider()
     st.markdown("**批量审核（明确范围与条件，不绕过阻塞性 QC）**")
     bc1, bc2 = st.columns(2)
@@ -311,9 +462,14 @@ def render_review_workbench() -> None:
             candidates = [dict(r) for r in conn.execute("""
                 SELECT cr.id FROM compound_revision cr
                 WHERE cr.status IN ('normalized','pending_review')
+                  AND cr.revision_no = (SELECT MAX(cr2.revision_no) FROM compound_revision cr2
+                                        WHERE cr2.compound_id=cr.compound_id)
                   AND NOT EXISTS (SELECT 1 FROM strand s2
                                   JOIN qc_issue q ON q.entity_type='strand' AND q.entity_id=s2.id
                                   WHERE s2.compound_revision_id=cr.id AND q.status='open' AND q.severity='blocker')
+                  AND NOT EXISTS (SELECT 1 FROM qc_issue qc
+                                  WHERE qc.entity_type='compound_revision' AND qc.entity_id=cr.id
+                                    AND qc.status='open' AND qc.severity='blocker')
                   AND EXISTS (SELECT 1 FROM strand s JOIN observation_evidence oe
                               ON oe.entity_type='strand' AND oe.entity_id=s.id
                               WHERE s.compound_revision_id=cr.id)
@@ -331,7 +487,7 @@ def render_review_workbench() -> None:
             except ValueError:
                 continue
         st.success(f"批量通过 {done} 条")
-    st.caption("审核历史")
+    st.caption("审核历史（含修订事件）")
     history = store.find("review_event", "1=1 ORDER BY id DESC LIMIT 20")
     st.dataframe([{k: h[k] for k in ("entity_type", "entity_id", "reviewer", "decision", "reviewed_at", "reason")}
                   for h in history], width="stretch", hide_index=True)

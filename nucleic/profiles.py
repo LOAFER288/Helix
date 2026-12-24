@@ -70,6 +70,7 @@ def make_profile(key: str, *, overrides: dict[str, Any] | None = None) -> dict[s
                      "MISSING_EVIDENCE", "TABLE_ROW_SHIFT_RISK", "OCR_UNTRUSTED"],
         "review_policy": PRESETS[key]["review_policy"],
         "use_local_ocr": False,
+        "ocr_pages": [],
         "publisher_html_fallback": True,
     }
     if overrides:
@@ -93,6 +94,11 @@ def validate_profile(cfg: dict[str, Any]) -> None:
     if pr is not None:
         if not (isinstance(pr, (list, tuple)) and len(pr) == 2 and 1 <= pr[0] <= pr[1]):
             raise ValueError("page_range must be [start, end] with start>=1")
+    ocr_pages = cfg.get("ocr_pages", [])
+    if ocr_pages not in (None, []) and (
+            not isinstance(ocr_pages, (list, tuple))
+            or any(not isinstance(x, int) or isinstance(x, bool) or x < 1 for x in ocr_pages)):
+        raise ValueError("ocr_pages must be a list of positive page numbers")
 
 
 def nl_to_profile(text: str) -> dict[str, Any]:
