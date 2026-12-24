@@ -22,6 +22,7 @@ import csv
 import hmac
 import io
 import json
+import os
 import sqlite3
 import sys
 from uuid import uuid4
@@ -890,7 +891,11 @@ def main() -> None:
 
     db_path = _db_path()
     is_admin = st.session_state.get("access_role") == "admin"
+    # 里程碑 B 页签通过 HELIX_MILESTONE_B_UI=1 显式开启，默认入口保持原有页签不变
+    show_milestone_b = os.environ.get("HELIX_MILESTONE_B_UI") == "1"
     labels = ["智能问答", "管线速查", "试验复盘"]
+    if show_milestone_b:
+        labels += ["小核酸数据库", "专利提取工作台", "人工审核工作台"]
     tab_qa, tab_pipeline, tab_trials, *extra = st.tabs(labels + (["系统日志"] if is_admin else []))
     with tab_qa:
         from literature.workspace import render
@@ -900,8 +905,18 @@ def main() -> None:
         render_pipeline_tab(db_path)
     with tab_trials:
         render_trials_tab(db_path)
-    if is_admin:
+    if show_milestone_b:
         with extra[0]:
+            from nucleic.workbench import render_database_workbench
+            render_database_workbench()
+        with extra[1]:
+            from nucleic.workbench import render_extraction_workbench
+            render_extraction_workbench()
+        with extra[2]:
+            from nucleic.workbench import render_review_workbench
+            render_review_workbench()
+    if is_admin:
+        with extra[3 if show_milestone_b else 0]:
             render_logs_tab(db_path)
 
     ui_style.render_footer()

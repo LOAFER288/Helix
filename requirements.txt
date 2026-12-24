@@ -12,3 +12,7 @@ requests==2.34.2
 sqlglot==30.40.0
 streamlit==1.68.0
 plotly==7.2.0
+
+# 里程碑 B：真实专利 PDF 分层解析与 Excel/CSV 导入导出（本地确定性解析，无付费 API）
+pymupdf==2.3
+openpyxl==3.1.5
