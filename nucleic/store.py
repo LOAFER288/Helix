@@ -165,6 +165,27 @@ class Store:
                 if not (0 <= row_idx < len(rows)):
                     return {"supported": True, "error": "ocr_table_row_not_found"}
                 return {"supported": True, "text": " | ".join(rows[row_idx])}
+            if method == "pdf_raster_table_ocr":
+                from nucleic.ocr import OCRClient
+                if not page_no:
+                    return {"supported": True, "error": "missing_physical_page"}
+                info = json_load(ev.get("bbox_json")) or {}
+                client = OCRClient()
+                clip = info.get("clip_bbox")
+                if not clip and info.get("cache_key"):
+                    # 兼容历史证据：从区域 OCR 缓存元数据恢复当时的原始裁剪框
+                    cf = client._cache_path(str(info["cache_key"]))
+                    if cf.exists():
+                        cached_meta = json_load(cf.read_text(encoding="utf-8")) or {}
+                        clip = cached_meta.get("clip_pdf_rect")
+                clip = clip or info.get("table_bbox")
+                if not clip or len(clip) < 4:
+                    return {"supported": True, "error": "missing_region_clip"}
+                res = client.recognize_region(path, int(page_no), clip[:4], dpi=300)
+                if res.get("status") != "ok":
+                    return {"supported": True,
+                            "error": f"region_ocr_not_available_or_failed:{res.get('error')}"}
+                return {"supported": True, "text": res.get("text") or ""}
             if method == "publisher_html_parse":
                 from nucleic.documents import parse_publisher_html
                 text = path.read_text(encoding="utf-8", errors="replace")
@@ -331,6 +352,39 @@ class Store:
         if entity_type in ("compound_revision", "measurement", "experiment") and not can_transition(row["status"], status):
             raise ValueError(f"illegal transition {row['status']} -> {status}")
         conn.execute(f"UPDATE {table} SET status=? WHERE id=?", (status, entity_id))
+
+    def resolve_qc_issues(self, entity_type: str, entity_ids: int | list[int], *,
+                          rule_ids: list[str] | None = None, reviewer: str, reason: str) -> int:
+        """人工核对后显式解除 QC 问题（保留 QC 记录，不删除，必须记录审核主体、理由与审核事件）。"""
+        if not str(reviewer or "").strip() or not str(reason or "").strip():
+            raise ValueError("resolve_qc_issues requires reviewer and reason for audit trail")
+        ids = [int(entity_ids)] if isinstance(entity_ids, int) else [int(i) for i in entity_ids]
+        total = 0
+        now = utc_now()
+        with connect(self.path) as conn:
+            for eid in ids:
+                sql = "SELECT id, rule_id, severity FROM qc_issue WHERE entity_type=? AND entity_id=? AND status='open'"
+                params: list[Any] = [entity_type, eid]
+                if rule_ids:
+                    sql += f" AND rule_id IN ({','.join('?' for _ in rule_ids)})"
+                    params.extend(rule_ids)
+                open_rows = [dict(r) for r in conn.execute(sql, params)]
+                if not open_rows:
+                    continue
+                qids = [r["id"] for r in open_rows]
+                conn.execute(
+                    f"UPDATE qc_issue SET status='resolved' WHERE id IN ({','.join('?' for _ in qids)})",
+                    qids)
+                insert_row(conn, "review_event", {
+                    "entity_type": entity_type, "entity_id": eid, "reviewer": reviewer,
+                    "reviewed_at": now, "decision": "resolve_qc",
+                    "reason": reason,
+                    "before_json": json_dump({"open_qc": open_rows}),
+                    "after_json": json_dump({"resolved_qc_ids": qids, "status": "resolved"}),
+                    "evidence_ids_json": json_dump([]), "training_admission": "pending",
+                })
+                total += len(qids)
+        return total
 
     def set_status(self, entity_type: str, entity_id: int, status: str) -> None:
         # 审核通过/发布只能经 review() 与 create_release() 并过证据闸门，禁止直接改状态绕过审核

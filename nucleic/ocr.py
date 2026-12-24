@@ -209,3 +209,85 @@ class OCRClient:
                 "error": res.get("error"),
             }
         return _adapter
+
+    def region_cache_key(self, pdf_sha: str, page_no: int, dpi: int, clip_rect: list[float]) -> str:
+        clip_str = ",".join(f"{float(v):.2f}" for v in clip_rect)
+        return sha256_text(f"{OCR_ENGINE_TAG}|region|{pdf_sha}|{page_no}|{dpi}|{clip_str}")[:32]
+
+    def recognize_region(self, pdf_path: str | Path, page_no: int,
+                         clip_rect: list[float] | tuple[float, ...], *,
+                         dpi: int | None = None, force: bool = False) -> dict[str, Any]:
+        """对指定 PDF 矩形区域做局部 OCR（不整页上传/扫描），带独立持久化缓存。
+
+        返回 lines 中每项包含 pdf_bbox（整页 PDF 点坐标）与 crop_pixel_bbox（裁剪图像素坐标）。
+        """
+        pdf = Path(pdf_path)
+        pdf_sha = sha256_bytes(pdf.read_bytes())
+        dpi_use = int(dpi or self.dpi or 300)
+        clip = [round(float(v), 2) for v in clip_rect]
+        key = self.region_cache_key(pdf_sha, page_no, dpi_use, clip)
+        cache_file = self._cache_path(key)
+        if cache_file.exists() and not force:
+            cached = json.loads(cache_file.read_text(encoding="utf-8"))
+            cached["from_cache"] = True
+            return cached
+        started = time.time()
+        record: dict[str, Any] = {
+            "cache_key": key, "engine": "rapidocr_onnxruntime", "engine_tag": OCR_ENGINE_TAG,
+            "pdf_sha256": pdf_sha, "physical_page": page_no, "dpi": dpi_use, "clip_pdf_rect": clip,
+            "region_mode": "embedded_image_bbox", "status": "failed", "created_at": utc_now(),
+            "lines": [], "text": "", "elapsed_ms": 0, "error": None,
+        }
+        tmp_img = None
+        try:
+            if not self.python_path.exists():
+                raise FileNotFoundError(f"OCR python missing: {self.python_path}")
+            import pymupdf
+            doc = pymupdf.open(str(pdf))
+            page = doc[int(page_no) - 1]
+            zoom = dpi_use / 72.0
+            pix = page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom),
+                                  clip=pymupdf.Rect(*clip), colorspace=pymupdf.csGRAY)
+            fd, tmp_name = tempfile.mkstemp(prefix=f"helix_ocr_region_p{page_no}_", suffix=".png")
+            os.close(fd)
+            tmp_img = Path(tmp_name)
+            pix.save(str(tmp_img))
+            doc.close()
+            proc = subprocess.run(
+                [str(self.python_path), str(WORKER), str(tmp_img)],
+                capture_output=True, text=True, timeout=self.timeout_seconds, env=self.env)
+            if proc.returncode != 0 and not proc.stdout.strip():
+                raise RuntimeError((proc.stderr or "ocr worker failed").strip()[:500])
+            payload = json.loads(proc.stdout.strip().splitlines()[-1])
+            if payload.get("error"):
+                raise RuntimeError(payload["error"])
+            lines = []
+            for line in payload.get("lines") or []:
+                item = dict(line)
+                b = item.get("bbox")
+                if b and len(b) == 4:
+                    item["crop_pixel_bbox"] = b
+                    item["pdf_bbox"] = [round(clip[0] + b[0] / zoom, 2), round(clip[1] + b[1] / zoom, 2),
+                                        round(clip[0] + b[2] / zoom, 2), round(clip[1] + b[3] / zoom, 2)]
+                    item["bbox"] = item["pdf_bbox"]  # 统一供网格行列坐标匹配使用
+                lines.append(item)
+            lines.sort(key=lambda l: (round(l["pdf_bbox"][1], 1) if l.get("pdf_bbox") else 0,
+                                      l["pdf_bbox"][0] if l.get("pdf_bbox") else 0))
+            record.update({
+                "status": "ok", "engine_version": payload.get("engine_version"),
+                "lines": lines, "text": "\n".join(str(l.get("text") or "") for l in lines),
+                "elapsed_ms": int((time.time() - started) * 1000),
+            })
+        except Exception as exc:
+            record["error"] = f"{type(exc).__name__}: {exc}"
+            record["elapsed_ms"] = int((time.time() - started) * 1000)
+        finally:
+            if tmp_img is not None:
+                try:
+                    tmp_img.unlink()
+                except OSError:
+                    pass
+        cache_file.parent.mkdir(parents=True, exist_ok=True)
+        cache_file.write_text(json.dumps(record, ensure_ascii=False, indent=1), encoding="utf-8")
+        record["from_cache"] = False
+        return record

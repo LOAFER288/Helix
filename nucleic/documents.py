@@ -173,14 +173,27 @@ def split_ocr_tables_by_caption(lines: list[dict[str, Any]], *, page_no: int,
     return tables
 
 
+def _call_region_ocr_adapter(adapter: Callable, page: Any, pno: int, path: str | Path,
+                             clip_rect: list[float]) -> Any:
+    try:
+        return adapter(page, pno, str(path), clip_rect)
+    except TypeError:
+        return adapter(clip_rect)
+
+
 def extract_pdf_pages(
     path: str | Path,
     *,
     page_range: tuple[int, int] | None = None,
     ocr_adapter: Callable | None = None,
     include_tables: bool = True,
+    region_ocr_adapter: Callable | None = None,
 ) -> dict[str, Any]:
-    """提取选定页文本与原生表格；仅对标记缺文本页按需调用局部 OCR，并标低置信度。"""
+    """提取选定页文本与原生表格；仅对标记缺文本页按需调用局部 OCR，并标低置信度。
+
+    region_ocr_adapter 不为空时，额外对“表题正下方的嵌入位图表格”做区域局部 OCR 并按
+    图像网格线切分单元格（解决文字页中图片表格完全漏提的问题），结果存 page['raster_grids']。
+    """
     _require_pymupdf()
     doc = pymupdf.open(str(path))
     total = len(doc)
@@ -229,10 +242,43 @@ def extract_pdf_pages(
             if _OCR_TABLE_CAPTION_RE.search(ocr_text or ""):
                 tables.extend(split_ocr_tables_by_caption(
                     ocr_info["lines"], page_no=pno, cache_key=ocr_info.get("cache_key")))
+        raster_grids: list[dict[str, Any]] = []
+        if region_ocr_adapter is not None:
+            try:
+                from nucleic.image_tables import (build_grid_cells, candidate_table_image_regions,
+                                                  detect_grid_from_dark, render_gray_array)
+                for r_idx, region in enumerate(candidate_table_image_regions(page, text), start=1):
+                    clip = region["bbox"]
+                    raw_r = _call_region_ocr_adapter(region_ocr_adapter, page, pno, path, clip)
+                    if not isinstance(raw_r, dict) or raw_r.get("status") not in (None, "ok") or not raw_r.get("lines"):
+                        continue
+                    arr, zoom = render_gray_array(page, clip, dpi=300)
+                    dark = arr < 128
+                    hys, vxs = detect_grid_from_dark(dark, zoom=zoom, origin_x=clip[0], origin_y=clip[1])
+                    if len(hys) < 3 or len(vxs) < 4:
+                        continue
+                    grid = build_grid_cells(raw_r["lines"], hys, vxs, dark=dark, zoom=zoom,
+                                            origin_x=clip[0], origin_y=clip[1])
+                    if grid["n_rows"] < 2 or grid["n_cols"] < 3:
+                        continue
+                    tid = f"p{pno}_raster_t{r_idx}"
+                    raster_grids.append({
+                        "table_id": tid, "physical_page": pno, "caption": region["caption"],
+                        "caption_no": region["caption_no"], "bbox": grid["bbox"],
+                        "grid": grid,                         "cache_key": raw_r.get("cache_key"), "clip_bbox": list(clip),
+                        "ocr_status": raw_r.get("status"), "ocr_engine": raw_r.get("engine"),
+                        "ocr_text": raw_r.get("text") or "",
+                        "ocr_lines": raw_r["lines"],
+                    })
+                    # 标记该原生 find_tables 区域已由图像网格替代，避免把空壳表格误当文本表格解析
+            except Exception as exc:  # 区域 OCR 失败不中断原生文本提取，记录原因
+                raster_grids.append({"table_id": f"p{pno}_raster_error", "physical_page": pno,
+                                     "error": f"{type(exc).__name__}: {exc}", "grid": None})
         pages.append({
             "physical_page": pno, "printed_page": printed_page_marker(text),
             "text": text, "confidence": confidence, "ocr_used": ocr_used,
             "needs_review": confidence != "native", "tables": tables,
+            "raster_grids": raster_grids,
             "image_count": len(page.get_images(full=True)),
             "ocr": ocr_info,
         })

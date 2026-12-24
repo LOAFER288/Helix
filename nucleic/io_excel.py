@@ -13,6 +13,8 @@ from typing import Any
 
 from nucleic.db import json_dump, sha256_text, utc_now
 from nucleic.documents import parse_tabular
+from nucleic.modifications import (reverse_notation_direction,
+                                   summarize_cm_sirnadb_modifications)
 from nucleic.qc import run_qc, quality_grade, risk_tags
 
 # 来自 CMsiRNAdb 官网下载文件表头（逐字核对）
@@ -142,13 +144,15 @@ def to_cm_sirnadb_row(rec: dict[str, Any]) -> dict[str, str]:
         "Concentration": pick("Concentration", "concentration_raw"),
         "Time_of_administration": pick("Time_of_administration", "time_raw"),
         "Title": pick("Title"),
-        # 官方样例逐行核对：该列是反义链修饰记法的 3'→5' 反向书写，不是互补链
+        # 官方样例逐行核对：该列是反义链修饰记法的 3'→5' 反向书写，不是互补链；
+        # 必须按核苷酸/化学结构单元反转（mAmG -> mGmA），未知修饰保留原文，绝不字符级 [::-1]
         "Modifications_AntiSense_strand_3_5": pick("Modifications_AntiSense_strand_3_5")
-        or (anti_mod[::-1] if anti_mod else anti[::-1]),
+        or reverse_notation_direction(anti_mod or anti)["notation"],
     }
 
 
-def build_cm_sirnadb_rows(store, *, kind: str = "approved") -> list[dict[str, str]]:
+def build_cm_sirnadb_rows(store, *, kind: str = "approved",
+                          audit_warnings: list[dict[str, Any]] | None = None) -> list[dict[str, str]]:
     """组装 CMsiRNAdb 风格正式行。
 
     粒度：一条反义链 × 一条有效测量（保留同一化合物的全部浓度/细胞/时间/方法/重复读数）。
@@ -212,6 +216,28 @@ def build_cm_sirnadb_rows(store, *, kind: str = "approved") -> list[dict[str, st
             continue  # sense/unknown 不猜测为反义链；sense 只作为已核实配对的一部分
         sense_id = confirmed_pairs.get(int(rec["strand_id"]))
         sense_seq, sense_mod = sense_by_id.get(sense_id, ("", "")) if sense_id else ("", "")
+        anti_mod_eff = rec["mod"] or rec["seq"] or ""
+        sa_sum = summarize_cm_sirnadb_modifications(anti_mod_eff, rec["seq"] or "")
+        ss_sum = summarize_cm_sirnadb_modifications(sense_mod, sense_seq) if (sense_mod or sense_seq) else {
+            "types": "", "locations": "", "positions": "", "has_unknown": "False"}
+        dir_rev = reverse_notation_direction(anti_mod_eff)
+        anti_3_5 = dir_rev["notation"]
+        if audit_warnings is not None:
+            if not dir_rev["reliable"]:
+                audit_warnings.append({
+                    "rev_id": int(rec["rev_id"]), "compound_id": rec["source_compound_id"],
+                    "field": "Modifications_AntiSense_strand_3_5",
+                    "warning_type": "direction_conversion_unreliable",
+                    "reason": dir_rev["reason"], "original_preserved": True,
+                    "action": "保留原始记法，需进入人工审核队列确认"})
+            for scope_name, summary_obj in (("antisense", sa_sum), ("sense", ss_sum)):
+                if str(summary_obj.get("has_unknown")) == "True":
+                    audit_warnings.append({
+                        "rev_id": int(rec["rev_id"]), "compound_id": rec["source_compound_id"],
+                        "field": f"modifications_{scope_name}",
+                        "warning_type": "unparsed_modification_preserved",
+                        "reason": f"{scope_name} 修饰记法含未识别 token", "original_preserved": True,
+                        "action": "保留原始字符串并进入人工审核队列"})
         out.append(to_cm_sirnadb_row({
             "ID": f"{rec['publication_number'] or 'UNKNOWN'}-{rec['source_compound_id'] or rec['rev_id']}",
             "patent_ID": rec["publication_number"] or "",
@@ -220,8 +246,15 @@ def build_cm_sirnadb_rows(store, *, kind: str = "approved") -> list[dict[str, st
             "strand_role": "antisense",
             "Antisense_seqence": rec["seq"] or "",
             "Sense_seqence": sense_seq,
-            "Modifications_AntiSense_strand": rec["mod"] or "",
+            "Modifications_AntiSense_strand": anti_mod_eff,
             "Modifications_sense_strand": sense_mod,
+            "Modification_Types_Antisense_strand": sa_sum["types"],
+            "Modification_locations_Antisense_strand": sa_sum["locations"],
+            "position_Antisense_strand": sa_sum["positions"],
+            "Modification_Types_Sense_strand": ss_sum["types"],
+            "Modification_locations_Sense_strand": ss_sum["locations"],
+            "position_Sense_strand": ss_sum["positions"],
+            "Modifications_AntiSense_strand_3_5": anti_3_5,
             "Target_Gene": rec["target_gene"] or "",
             "Accession_number": rec["transcript_accession"] or "",
             "Cell_Type": rec["cell_line_raw"] or "",
@@ -468,3 +501,215 @@ def export_from_store(store, *, kind: str, out_path: str | Path,
             "sha256": info["sha256"], "path_ref": str(out_path), "created_at": utc_now(),
         })
     return info
+
+
+def export_acceptance_workbook(
+    *,
+    helix_rows: list[dict[str, Any]],
+    reference_rows: list[dict[str, Any]],
+    eval_report_after: dict[str, Any],
+    out_path: str | Path,
+    eval_report_before: dict[str, Any] | None = None,
+    review_meta: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """生成供负责人人工核对的标准 .xlsx 验收工作簿（至少 4 表，另附指标口径说明表）。
+
+    工作表：
+      1. Helix提取结果     —— CMsiRNAdb 完整 26 列，全部文本格式('@')，保留大小写与特殊符号
+      2. 官方参考数据       —— 同专利/同编号官方参考 26 列（仅作对照，未回填 Helix）
+      3. 逐字段差异         —— 逐字不完全一致的字段单元格清单（本例 49 格；完全一致格见前两表），
+                              含 Helix 值、参考值、差异类型、五类归因与原文证据位置，支持筛选
+      4. 人工审核记录       —— 预置化合物与核查维度，空白列供负责人填写核对结论/正确值/问题说明
+      5. 指标与口径说明     —— 9 项科研完整性指标前后对照、五类归因汇总与评测边界声明
+    """
+    from openpyxl import Workbook, load_workbook
+    from openpyxl.styles import Alignment, Font, PatternFill
+    from openpyxl.utils import get_column_letter
+
+    out = Path(out_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    review_meta = review_meta or {}
+
+    wb = Workbook()
+    header_font = Font(bold=True)
+    header_fill = PatternFill("solid", fgColor="D9EAF7")
+    warn_fill = PatternFill("solid", fgColor="FFF2CC")
+    bad_fill = PatternFill("solid", fgColor="FCE4D6")
+    wrap_align = Alignment(vertical="top", wrap_text=True)
+
+    def write_table(ws, headers: list[str], rows: list[list[Any]], *, widths: dict[int, int] | None = None):
+        ws.append(headers)
+        for c in ws[1]:
+            c.font = header_font
+            c.fill = header_fill
+            c.alignment = wrap_align
+        for row_vals in rows:
+            ws.append(["" if v is None else str(v) for v in row_vals])
+            r_idx = ws.max_row
+            for c_idx in range(1, len(headers) + 1):
+                cell = ws.cell(row=r_idx, column=c_idx)
+                # 强制文本格式与字符串数据类型，防止科学计数/日期/数字精度破坏序列与修饰记法
+                if cell.value is None:
+                    cell.value = ""
+                cell.value = str(cell.value)
+                cell.number_format = "@"
+                cell.data_type = "s"
+                cell.alignment = wrap_align
+        ws.freeze_panes = "A2"
+        if headers and ws.max_row >= 1:
+            ws.auto_filter.ref = f"A1:{get_column_letter(len(headers))}{ws.max_row}"
+        for i, h in enumerate(headers, start=1):
+            w = (widths or {}).get(i)
+            if w is None:
+                w = 18 if len(h) < 24 else 28
+            ws.column_dimensions[get_column_letter(i)].width = w
+
+    # Sheet 1: Helix提取结果
+    ws1 = wb.active
+    ws1.title = "Helix提取结果"
+    write_table(ws1, CMSIRNADB_COLUMNS,
+                [[r.get(c, "") for c in CMSIRNADB_COLUMNS] for r in helix_rows],
+                widths={1: 26, 2: 18, 4: 18, 11: 42, 15: 36, 25: 40})
+
+    # Sheet 2: 官方参考数据
+    ws2 = wb.create_sheet("官方参考数据")
+    write_table(ws2, CMSIRNADB_COLUMNS,
+                [[r.get(c, "") for c in CMSIRNADB_COLUMNS] for r in reference_rows],
+                widths={1: 30, 2: 18, 11: 42, 15: 36, 25: 40})
+
+    # Sheet 3: 逐字段差异（全部单元格对照，非逐字一致在前，方便负责人优先审核差异）
+    ws3 = wb.create_sheet("逐字段差异")
+    diffs = list(eval_report_after.get("field_differences") or [])
+    diffs.sort(key=lambda d: (0 if not d["exact_equal"] else 1,
+                              str(d["compound_name"]),
+                              CMSIRNADB_COLUMNS.index(d["field"]) if d["field"] in CMSIRNADB_COLUMNS else 99))
+    diff_headers = ["序号", "化合物编号", "字段名", "Helix值", "官方参考值", "逐字一致", "语义一致",
+                    "差异类型", "五类归因代码", "五类归因(中文)", "归因说明", "原文证据位置"]
+    diff_rows = []
+    for i, d in enumerate(diffs, start=1):
+        diff_rows.append([
+            i, d["compound_name"], d["field"], d["helix_value"], d["reference_value"],
+            "是" if d["exact_equal"] else "否", "是" if d["semantic_equal"] else "否",
+            d["difference_kind"], d["attribution_5class"] or "（非五类错误）",
+            d["attribution_label_cn"], d["reason"], d["source_evidence_location"],
+        ])
+    write_table(ws3, diff_headers, diff_rows,
+                widths={1: 7, 2: 12, 3: 32, 4: 38, 5: 38, 6: 10, 7: 10, 8: 30, 9: 34, 10: 24, 11: 52, 12: 72})
+    for r_idx in range(2, ws3.max_row + 1):
+        if ws3.cell(row=r_idx, column=6).value == "否":
+            fill = bad_fill if ws3.cell(row=r_idx, column=9).value not in ("（非五类错误）", None, "") else warn_fill
+            for c_idx in range(1, len(diff_headers) + 1):
+                ws3.cell(row=r_idx, column=c_idx).fill = fill
+
+    # Sheet 4: 人工审核记录（供负责人填写）
+    ws4 = wb.create_sheet("人工审核记录")
+    review_headers = ["序号", "化合物编号", "核查维度", "Helix当前核对值", "官方参考值（仅对照）",
+                      "核对结论（负责人填写：正确/错误/部分正确/原文未提供）",
+                      "正确值（负责人填写）", "问题说明（负责人填写）",
+                      "审核人（负责人填写）", "审核日期（负责人填写）"]
+    review_rows = []
+    review_dims = [
+        ("整体记录与链配对", lambda h, o: f"AS={h.get('Antisense_seqence','')}; SS={h.get('Sense_seqence','')}", lambda h, o: f"AS={o.get('Antisense_seqence','')}; SS={o.get('Sense_seqence','')}"),
+        ("正义链化学修饰（原文/类型/作用域/位置）", lambda h, o: f"原文={h.get('Modifications_sense_strand','')}\n类型={h.get('Modification_Types_Sense_strand','')}\n位置={h.get('position_Sense_strand','')} 作用域={h.get('Modification_locations_Sense_strand','')}", lambda h, o: f"原文={o.get('Modifications_sense_strand','')}\n类型={o.get('Modification_Types_Sense_strand','')}\n位置={o.get('position_Sense_strand','')} 作用域={o.get('Modification_locations_Sense_strand','')}"),
+        ("反义链修饰与 3'→5' 反向书写", lambda h, o: f"AS_mod={h.get('Modifications_AntiSense_strand','')}\n3_5={h.get('Modifications_AntiSense_strand_3_5','')}", lambda h, o: f"AS_mod={o.get('Modifications_AntiSense_strand','')}\n3_5={o.get('Modifications_AntiSense_strand_3_5','')}"),
+        ("靶基因 Target_Gene", lambda h, o: h.get("Target_Gene", ""), lambda h, o: o.get("Target_Gene", "")),
+        ("实验条件与抑制率", lambda h, o: f"{h.get('Cell_Type','')}, {h.get('Concentration','')}, {h.get('Time_of_administration','')}, {h.get('Inhibition','')}", lambda h, o: f"{o.get('Cell_Type','')}, {o.get('Concentration','')}, {o.get('Time_of_administration','')}, {o.get('Inhibition','')}"),
+        ("标题 Title", lambda h, o: h.get("Title", ""), lambda h, o: o.get("Title", "")),
+    ]
+    ref_by_key = {(r.get("The_name_of_double_helix") or ""): r for r in reference_rows}
+    seq_idx = 0
+    for h in helix_rows:
+        name = h.get("The_name_of_double_helix", "")
+        o = ref_by_key.get(name, {})
+        for dim_name, hf, of in review_dims:
+            seq_idx += 1
+            review_rows.append([seq_idx, name, dim_name, hf(h, o), of(h, o), "", "", "", "", ""])
+    write_table(ws4, review_headers, review_rows,
+                widths={1: 7, 2: 12, 3: 30, 4: 56, 5: 56, 6: 34, 7: 34, 8: 34, 9: 20, 10: 20})
+    input_fill = PatternFill("solid", fgColor="FFFDE7")
+    for r_idx in range(2, ws4.max_row + 1):
+        for c_idx in range(6, 11):
+            ws4.cell(row=r_idx, column=c_idx).fill = input_fill
+
+    # Sheet 5: 指标与口径说明
+    ws5 = wb.create_sheet("指标与口径说明")
+    m_after = eval_report_after["metrics"]
+    m_before = (eval_report_before or {}).get("metrics") or {}
+    metric_names_cn = {
+        "base_sequence_exact_match_rate": "纯碱基序列完全匹配率",
+        "strand_role_accuracy": "链角色正确率",
+        "modification_notation_preservation_rate": "化学修饰原文保留率",
+        "modification_category_accuracy": "修饰类别准确率",
+        "modification_position_accuracy": "修饰位置准确率",
+        "experiment_condition_accuracy": "实验条件准确率",
+        "sequence_experiment_linkage_accuracy": "序列与实验关联准确率",
+        "field_completeness_rate": "字段完整率（26 列全部参考非空格）",
+        "full_scientific_record_match_rate": "完整科研记录匹配率",
+    }
+    m_rows = []
+    for k, cn in metric_names_cn.items():
+        ma = m_after[k]
+        mb = m_before.get(k, {})
+        bv = f"{mb.get('value')} ({mb.get('numerator')}/{mb.get('denominator')})" if mb else "未提供"
+        m_rows.append([cn, bv, f"{ma.get('value')} ({ma.get('numerator')}/{ma.get('denominator')})", ma.get("definition", "")])
+    extra_notes = [
+        ["26 列逐字完全一致单元格占比", "", f"{eval_report_after['summary']['exact_equal_field_cells']}/{eval_report_after['summary']['total_compared_field_cells']} = {eval_report_after['summary']['exact_equal_field_cell_rate']:.4f}", "官方含数据库自编流水号等外部注释字段，逐字口径会拉低该比例，故必须结合差异归因阅读"],
+        ["原文提供字段完整率", f"{m_before.get('field_completeness_rate', {}).get('source_provided_field_completeness_rate', {}).get('value', '')}", f"{m_after['field_completeness_rate']['source_provided_field_completeness_rate']['value']} ({m_after['field_completeness_rate']['source_provided_field_completeness_rate']['numerator']}/{m_after['field_completeness_rate']['source_provided_field_completeness_rate']['denominator']})", "仅统计专利原文明确提供的核心科研字段，不惩罚原文未提供的 Entrez/登录号等外部注释"],
+        ["实验条件逐字完全一致率（严格）", "", f"{m_after['experiment_condition_accuracy']['verbatim_all_conditions_match_rate']['value']} ({m_after['experiment_condition_accuracy']['verbatim_all_conditions_match_rate']['numerator']}/{m_after['experiment_condition_accuracy']['verbatim_all_conditions_match_rate']['denominator']})", "严格字符串口径下 HeLa/Hela 与 88/88.0 不相等；语义口径为 1.0，两种口径同时如实列出"],
+        ["26 列全列逐字完全一致记录占比", "", f"{m_after['full_scientific_record_match_rate']['strict_all_26_columns_verbatim_match']['value']} ({m_after['full_scientific_record_match_rate']['strict_all_26_columns_verbatim_match']['numerator']}/{m_after['full_scientific_record_match_rate']['strict_all_26_columns_verbatim_match']['denominator']})", "受 4 个原文未提供字段与格式变体影响，严格 26 列逐字一致仍为 0，不能据此声称 26 列全等"],
+    ]
+    write_table(ws5, ["指标/事项", "整改前数值", "整改后数值", "口径与说明"], m_rows + extra_notes,
+                widths={1: 34, 2: 30, 3: 30, 4: 80})
+
+    # 边界与复核声明（追加到 Sheet 5 末尾，全部文本格式）
+    s_after = eval_report_after["summary"]
+    notes = [
+        ["五类归因汇总（整改后）", json_dump(s_after["five_category_counts"]), f"等价格式变体 {s_after['format_equivalent_variant_cells']} 格（不计为提取错误）", "五类：原文提供但遗漏/系统提取错误/跨实体关联错误/原文未提供/尚无法可靠解析"],
+        ["整改前五类归因汇总", json_dump((eval_report_before or {}).get("summary", {}).get("five_category_counts", {})), "", "整改前 56 格属于原文提供但系统遗漏"],
+        ["官方参考数据使用边界", "官方 CMsiRNAdb 数据仅用于对照评测与本工作簿参考列", "未回填到 Helix 提取/配对/导出结果", "Helix 配对与修饰来自 PDF 原件表2图像 OCR + 专利文本证据"],
+        ["复核性质声明", review_meta.get("note", "开发 Agent 对照原件模拟复核流程，非独立人工金标准"), review_meta.get("reviewer", ""), "独立人工金标准须由负责人实际核对并填写“人工审核记录”表后确认"],
+    ]
+    for row in notes:
+        r_idx = ws5.max_row + 1
+        ws5.append([str(x) for x in row])
+        for c_idx in range(1, 5):
+            cell = ws5.cell(row=r_idx, column=c_idx)
+            cell.value = str(cell.value if cell.value is not None else "")
+            cell.number_format = "@"
+            cell.data_type = "s"
+            cell.alignment = wrap_align
+
+    wb.save(str(out))
+    # 读回校验：所有单元格 number_format='@'；所有非空单元格 data_type='s' 且字符串值逐字不变
+    check = load_workbook(str(out))
+    sheet_names = check.sheetnames
+    text_cell_check = True
+    nonempty_checked = 0
+    for sname, expected in (("Helix提取结果", helix_rows), ("官方参考数据", reference_rows)):
+        s = check[sname]
+        for r_off, row_vals in enumerate(expected, start=2):
+            for c_off, col in enumerate(CMSIRNADB_COLUMNS, start=1):
+                cell = s.cell(row=r_off, column=c_off)
+                exp_str = str(row_vals.get(col, "") or "")
+                if cell.number_format != "@":
+                    text_cell_check = False
+                if exp_str:
+                    nonempty_checked += 1
+                    if cell.data_type != "s" or cell.value != exp_str:
+                        text_cell_check = False
+                elif cell.value not in (None, ""):
+                    text_cell_check = False
+    check.close()
+    return {
+        "path": str(out.resolve()),
+        "sheets": sheet_names,
+        "helix_rows": len(helix_rows),
+        "reference_rows": len(reference_rows),
+        "field_diff_rows_written": len(diff_rows),
+        "field_non_exact_rows": sum(1 for d in diffs if not d["exact_equal"]),
+        "total_compared_cells": int(eval_report_after.get("summary", {}).get("total_compared_field_cells") or 0),
+        "human_review_blank_rows": len(review_rows),
+        "all_data_cells_text_format": text_cell_check,
+        "nonempty_text_cells_verified": nonempty_checked,
+        "sha256": sha256_text(out.read_bytes()),
+    }

@@ -203,8 +203,9 @@ _PAREN_LABELED_BASE_RE = re.compile(r"\(\s*(s?LNA|GNA|UNA|TNA)\s*[-_ ]?\s*(?:m\s
 _CPRP_PREFIX_RE = re.compile(r"cPrp", re.IGNORECASE)
 # 后缀 UNA 记法：(uUNA) 等占一个碱基位，碱基取 UNA 前的字母
 _PAREN_UNA_SUFFIX_RE = re.compile(r"\(\s*([AUGCTI])\s*UNA\s*\)", re.IGNORECASE)
-# 2'-O-甲基核苷缩写 (moc)/(mou)/(mog)/(moa)
+# 2'-O-甲基核苷缩写 (moc)/(mou)/(mog)/(moa) 与官方 TSV 常用的 (mU)/(mC)/(mA)/(mG)
 _PAREN_MO_RE = re.compile(r"\(\s*mo([acgu])\s*\)", re.IGNORECASE)
+_PAREN_M_PREFIX_RE = re.compile(r"\(\s*m([acgu])\s*\)", re.IGNORECASE)
 # 方括号 GalNAc 偶联腺苷 [ademA-GalNAc]
 _SQ_ADEM_RE = re.compile(r"\[\s*adem([AUGCT])\s*-\s*GalNAc\s*\]", re.IGNORECASE)
 # 裸写的端基偶联标签前缀（官方 TSV 中无括号，如 NAG37s-IBs-），不占碱基位
@@ -330,12 +331,13 @@ def _scan_notation(notation: str) -> Iterator[dict[str, Any]]:
                        "base": base, "plain": base, "position": pos, "code": f"UNA_{base}"}
                 i = j
                 continue
-            m = _PAREN_MO_RE.fullmatch(token)
+            m = _PAREN_MO_RE.fullmatch(token) or _PAREN_M_PREFIX_RE.fullmatch(token)
             if m:
                 base = m.group(1).upper()
                 pos += 1
                 yield {"kind": "base_group", "raw": token, "start": i, "end": j,
-                       "base": base, "plain": base, "position": pos, "code": f"2OMe_{base}"}
+                       "base": base, "plain": base, "position": pos, "code": f"2OMe_{base}",
+                       "category": "sugar"}
                 i = j
                 continue
             m = _PAREN_BASE_RE.fullmatch(token)
@@ -528,6 +530,9 @@ class ModificationParser:
                 raw = ev["raw"]
                 key = raw.strip().lower()
                 term = self.exact.get(key)
+                if term is None and str(ev.get("code", "")).startswith("2OMe_") and ev.get("base"):
+                    # (mU) / (moc) 等显式 m 前缀括号基团映射到官方 2'-O-Methyl 核苷词条
+                    term = self.exact.get("m" + str(ev["base"]).lower())
                 if term is None:
                     term = _synthetic_term(ev["code"], raw, ev.get("category", "sugar_or_base_modified"),
                                            DICT_SOURCE_INFERRED)
@@ -572,3 +577,242 @@ class ModificationParser:
             "dict_version": term.dict_version, "rule_source": term.rule_source,
             "review_status": term.review_status,
         }
+
+
+# ---- B++ 整改：核苷酸/结构单元级方向转换与 CMsiRNAdb 修饰派生列 ----
+_NUC_BASE_CN_NAME = {"A": "adenosine", "U": "uridine", "C": "cytidine", "G": "guanosine",
+                     "T": "thymidine"}
+_COMPLEMENT_MAP_RNA = {"A": "U", "U": "A", "C": "G", "G": "C", "T": "A"}
+_TRAILING_LINK_RE = re.compile(r"[s+*]+$")
+
+
+def _split_core_and_link(raw: str) -> tuple[str, str]:
+    """把核苷酸 token 拆为核苷单元本体与其右侧核苷酸间骨架键后缀（如 mA* -> ('mA', '*')）。"""
+    m = _TRAILING_LINK_RE.search(raw)
+    if m and m.start() > 0:
+        return raw[:m.start()], raw[m.start():]
+    return raw, ""
+
+
+def reverse_notation_direction(notation: str) -> dict[str, Any]:
+    """按核苷酸/化学结构单元反转书写方向（如 5'→3' 正写改写成 3'→5' 反向书写）。
+
+    只颠倒书写顺序，不做碱基互补替换：
+    - mAmG -> mGmA（绝不变成 GmAm）；
+    - 核苷酸间骨架连接键保持在同一对相邻核苷酸之间：mA*mG -> mG*mA；
+    - 端基/偶联标签（cPrp、NAG 等不占碱基位标签）随书写方向换到另一端；
+    - 无碱基残基 Ab 作为独立单元移动，不与普通 A 混同；
+    - 无法可靠识别的未知修饰、悬空末端连接键：保留原始字符串并返回 reliable=False，
+      由调用方保留原文并写入审核队列，绝不猜测。
+    """
+    src = "".join((notation or "").split())
+    if not src:
+        return {"notation": "", "reliable": True, "operation": "reverse_direction", "reason": "empty"}
+    events = list(_scan_notation(src))
+    units: list[tuple[str, str]] = []  # (core_raw, right_bond_link)
+    left_caps: list[str] = []
+    right_caps: list[str] = []
+    seen_unit = False
+    for ev in events:
+        kind = ev["kind"]
+        if kind in ("unknown_group", "unknown_char"):
+            return {"notation": notation, "reliable": False, "operation": "reverse_direction",
+                    "reason": f"unknown_modification_token:{ev.get('raw')}"}
+        if kind == "conjugate_label" or (not ev.get("plain") and kind in ("conjugate", "inv_base")):
+            if kind in ("conjugate", "inv_base"):
+                # 自带结构的反向碱基/偶联核苷单元若占位则作为独立单元处理
+                if kind == "inv_base":
+                    units.append((ev["raw"], ""))
+                    seen_unit = True
+                    continue
+                units.append((ev["raw"], ""))
+                seen_unit = True
+                continue
+            if seen_unit:
+                right_caps.append(ev["raw"])
+            else:
+                left_caps.append(ev["raw"])
+            continue
+        if kind == "abasic":
+            core, link = _split_core_and_link(ev["raw"])
+            units.append((core, link))
+            seen_unit = True
+            continue
+        if kind in ("nucleotide", "base_group"):
+            if str(ev.get("code") or "").startswith("BRACKET_"):
+                return {"notation": notation, "reliable": False, "operation": "reverse_direction",
+                        "reason": f"unverified_bracket_group:{ev.get('raw')}"}
+            if ev.get("mods") and any(str(m).startswith("unknown_modifier_letter:") for m in ev.get("mods", [])):
+                return {"notation": notation, "reliable": False, "operation": "reverse_direction",
+                        "reason": f"unknown_modifier_letter:{ev.get('raw')}"}
+            core, link = _split_core_and_link(ev["raw"])
+            units.append((core, link))
+            seen_unit = True
+            continue
+        # conjugate（占位）等
+        units.append((ev["raw"], ""))
+        seen_unit = True
+
+    if not units:
+        return {"notation": notation, "reliable": False, "operation": "reverse_direction",
+                "reason": "no_nucleotide_units_recognized"}
+    # 最后一个核苷酸后仍带悬挂骨架后缀时，无法无歧义区分 3' 末端键或误录字符：保守判不可靠
+    if units[-1][1]:
+        return {"notation": notation, "reliable": False, "operation": "reverse_direction",
+                "reason": "dangling_terminal_bond_suffix"}
+    n = len(units)
+    parts: list[str] = list(reversed(right_caps))
+    for k in range(n - 1, -1, -1):
+        parts.append(units[k][0])
+        if k > 0:
+            parts.append(units[k - 1][1])  # 原左单元 k-1 右侧的键 = 反向后两单元之间的键
+    parts.extend(reversed(left_caps))
+    out = "".join(parts)
+    return {"notation": out, "reliable": True, "operation": "reverse_direction",
+            "reason": "unit_level_reversal_no_complement"}
+
+
+def complement_notation(notation: str, *, u_as_t: bool = False) -> dict[str, Any]:
+    """碱基互补（不颠倒书写顺序）：A↔U（或 T）、G↔C；保留前缀/后缀修饰结构。
+
+    与反向书写（reverse_notation_direction）和反向互补（reverse_complement_notation）严格区分。
+    """
+    src = "".join((notation or "").split())
+    if not src:
+        return {"notation": "", "reliable": True, "operation": "complement", "reason": "empty"}
+    out_parts: list[str] = []
+    for ev in _scan_notation(src):
+        kind = ev["kind"]
+        if kind in ("unknown_group", "unknown_char"):
+            return {"notation": notation, "reliable": False, "operation": "complement",
+                    "reason": f"unknown_modification_token:{ev.get('raw')}"}
+        if kind == "abasic":
+            # 无碱基残基本身无碱基可互补，保持 Ab 化学语义
+            out_parts.append(ev["raw"])
+            continue
+        if kind in ("conjugate_label",):
+            out_parts.append(ev["raw"])
+            continue
+        base = (ev.get("base") or "").upper()
+        if base not in _COMPLEMENT_MAP_RNA:
+            return {"notation": notation, "reliable": False, "operation": "complement",
+                    "reason": f"non_standard_base_for_complement:{base or ev.get('raw')}"}
+        comp = _COMPLEMENT_MAP_RNA[base]
+        if base == "T" and not u_as_t and kind == "nucleotide" and ev.get("base") == "T":
+            comp = "A"  # DNA 胸腺嘧啶互补为腺嘌呤；若原链为 RNA U 且 u_as_t=False，互补仍为 A（反向互补 RNA 配 U 见下）
+        if base == "U" and u_as_t:
+            comp = "A"
+        raw = ev["raw"]
+        # 将核苷碱基字母替换为互补碱基（m/f/d/M 前缀与 s/*/后缀均不在 AUGCT 中，定位唯一）
+        idx = raw.upper().find(base)
+        if idx < 0:
+            return {"notation": notation, "reliable": False, "operation": "complement",
+                    "reason": f"base_position_not_found:{raw}"}
+        # 互补产物使用大写碱基以避免小写被解析器解释为 2'-O-甲基
+        out_parts.append(raw[:idx] + comp + raw[idx + len(raw[idx]):])
+    return {"notation": "".join(out_parts), "reliable": True, "operation": "complement",
+            "reason": "base_complement_same_order"}
+
+
+def reverse_complement_notation(notation: str, *, rna_u: bool = True) -> dict[str, Any]:
+    """反向互补：先碱基互补再按单元逆序书写（用于生成反向互补链，而非单纯反向书写）。
+
+    rna_u=True 时 A 的互补碱基用 U（RNA 链），否则 A 的互补碱基用 T（DNA 书写习惯）。
+    """
+    if rna_u:
+        src = "".join((notation or "").split())
+        # A->U 互补后再反向书写：先互补（A->U），若原链含 T，T->A 后反向不受影响
+        comp = complement_notation(src, u_as_t=False)
+        if not comp["reliable"]:
+            return {**comp, "operation": "reverse_complement"}
+        rev = reverse_notation_direction(comp["notation"])
+        return {"notation": rev["notation"], "reliable": rev["reliable"],
+                "operation": "reverse_complement",
+                "reason": f"{comp['reason']}+{rev['reason']}" if rev["reliable"] else rev["reason"]}
+    comp = complement_notation(notation, u_as_t=True)
+    if not comp["reliable"]:
+        return {**comp, "operation": "reverse_complement"}
+    rev = reverse_notation_direction(comp["notation"])
+    return {"notation": rev["notation"], "reliable": rev["reliable"],
+            "operation": "reverse_complement",
+            "reason": f"{comp['reason']}+{rev['reason']}" if rev["reliable"] else rev["reason"]}
+
+
+# 修饰类别 -> CMsiRNAdb 位置标签（官方 TSV 实测取值为 Sugar / Phosphate 等逗号空格分隔）
+_OFFICIAL_SUGAR_FULLNAME = {
+    "2OMe_PREFIX": {"A": "2'-O-Methyladenosine", "U": "2'-O-Methyluridine",
+                    "C": "2'-O-Methylcytidine", "G": "2'-O-Methylguanosine"},
+    "2F_PREFIX": {"A": "2'-Fluoroadenosine", "U": "2'-Fluorouridine",
+                  "C": "2'-Fluorocytidine", "G": "2'-Fluoroguanosine"},
+}
+
+
+def summarize_cm_sirnadb_modifications(
+    notation: str | None,
+    plain_seq: str = "",
+    *,
+    parser: ModificationParser | None = None,
+) -> dict[str, Any]:
+    """从有效修饰记法计算 CMsiRNAdb 的 Types / locations / position 三列。
+
+    口径（经官方 D1-D7 逐字段验证）：
+    - types: `位置*官方修饰名称` 以 ` || ` 连接；无修饰位置写裸碱基字母（如 `8*G`）；
+    - locations: 修饰类别标签（糖环 -> `Sugar`），多个标签以 `, ` 连接，无修饰时为空字符串；
+    - positions: 发生糖环/明确化学修饰的核苷酸位置，逗号分隔（如 `1,2,...,7,19,...,25`）。
+    未知修饰不猜测类别：positions 只写有依据的位置，unknown 非空时 has_unknown=True 供审核队列使用。
+    """
+    parser = parser or ModificationParser()
+    if not notation:
+        return {"types": "", "locations": "", "positions": "", "has_unknown": False,
+                "has_modification": False}
+    res = parser.parse_notation(notation, plain_seq or None)
+    plain = res["plain_bases"] or plain_seq or ""
+    # 每个核苷酸位置收集糖环/碱基修饰名称（不含骨架 PS 的坐标混算）
+    sugar_names: dict[int, list[str]] = {}
+    for a in res["annotations"]:
+        pos = a.get("position")
+        if not isinstance(pos, int) or a.get("coordinate_type") == "inter_nucleotide":
+            continue
+        code = str(a.get("standard_code") or "")
+        cat = str(a.get("category") or "")
+        name: str | None = None
+        if code in _OFFICIAL_SUGAR_FULLNAME and a.get("base") in _OFFICIAL_SUGAR_FULLNAME[code]:
+            name = _OFFICIAL_SUGAR_FULLNAME[code][str(a["base"])]
+        elif code.startswith("2OMe_") and a.get("base") in _OFFICIAL_SUGAR_FULLNAME["2OMe_PREFIX"]:
+            name = _OFFICIAL_SUGAR_FULLNAME["2OMe_PREFIX"][str(a["base"])]
+        elif code.startswith("2F_") and a.get("base") in _OFFICIAL_SUGAR_FULLNAME["2F_PREFIX"]:
+            name = _OFFICIAL_SUGAR_FULLNAME["2F_PREFIX"][str(a["base"])]
+        elif code == "DNA_PREFIX" and a.get("base"):
+            b = str(a["base"])
+            name = f"2'-Deoxy{'uridine' if b == 'U' else _NUC_BASE_CN_NAME.get(b, b)}"
+        elif cat == "abasic" or code.startswith("ABASIC"):
+            name = "Abasic"
+        elif cat in ("sugar", "sugar_or_base_modified") and code not in ("PAREN_U", "PAREN_A", "PAREN_C", "PAREN_G"):
+            # 词典中来自官方名称的词条使用其标准名，但避免把仅括号包裹的未修饰碱基误判为修饰
+            name = str(a.get("raw_token") or "")
+        if name:
+            sugar_names.setdefault(pos, [])
+            if name not in sugar_names[pos]:
+                sugar_names[pos].append(name)
+
+    positions_sorted = sorted(sugar_names)
+    loc_labels: list[str] = []
+    if positions_sorted:
+        loc_labels.append("Sugar")
+    types_parts: list[str] = []
+    n_positions = len(plain) if plain else max(
+        (t.get("position") or 0 for t in res["tokens"]), default=0)
+    for p in range(1, n_positions + 1):
+        if p in sugar_names:
+            types_parts.append(f"{p}*" + "/".join(sugar_names[p]))
+        else:
+            b = plain[p - 1].upper() if p - 1 < len(plain) else "?"
+            types_parts.append(f"{p}*{b}")
+    has_unknown = bool(res.get("unknowns")) or res.get("coverage") == "mismatch"
+    return {
+        "types": " || ".join(types_parts),
+        "locations": ", ".join(loc_labels),
+        "positions": ",".join(str(p) for p in positions_sorted),
+        "has_unknown": has_unknown,
+        "has_modification": bool(positions_sorted),
+    }

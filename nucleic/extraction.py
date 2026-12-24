@@ -38,10 +38,34 @@ MOD_SEQ_RE = re.compile(
     r"(?i)(?:5|3)['′’]\s*-?\s*([A-Za-z0-9()\[\]+\-*/,'′’\s]{15,240}?)\s*-?\s*(?:3|5)['′’]")
 METRIC_COL_RE = re.compile(r"(?i)(inhibition|silencing|knockdown|remaining|relative\s*expression|ic50|抑制率|沉默效率|表达量|剩余|半数抑制)")
 COMPOUND_ID_RE = re.compile(r"(?i)\b((?:RB-[A-Z]+|TRD\d+|D|AD-|SD-|si)?\d{1,3}[A-Z]?)\b")
+_NON_GENE_TOKENS = frozenset({"RNA", "DNA", "PCR", "MRNA", "TRNA", "SIRNA", "MIRNA", "SEQ", "ID", "ATCC", "MIX"})
+
+
+def _page_explicit_gene(text: str) -> str | None:
+    """仅当某页原生文本中明确出现唯一的“<GENE>靶基因”表述时返回该基因，否则 None（不猜测）。"""
+    compact = re.sub(r"\s+", "", text or "")
+    gs = {m.group(1) for m in re.finditer(r"([A-Z][A-Z0-9]{2,9})靶基因", compact)} - _NON_GENE_TOKENS
+    return next(iter(gs)) if len(gs) == 1 else None
 
 
 def _normalize_publication_number(raw: str) -> str:
     return re.sub(r"\s+", "", raw).upper()
+
+
+def extract_patent_title(text: str) -> str | None:
+    """从专利扉页 INID (54) 发明名称块提取完整标题（合并折行，不跨到 (57) 摘要）。"""
+    if not text:
+        return None
+    m = re.search(r"[（(]\s*54\s*[)）]\s*发明名称\s*\n?(.+?)(?:\n\s*[（(]\s*57\s*[)）]|$)",
+                  text, re.S)
+    if not m:
+        return None
+    block = m.group(1)
+    # 截断可能混入的公开号页脚（如 CN 107365771 B）
+    lines = [ln.strip() for ln in block.splitlines() if ln.strip()]
+    kept = [ln for ln in lines if not re.match(r"^CN\s*\d+\s+[A-Z]", ln)]
+    title = re.sub(r"\s+", "", "".join(kept)).strip()
+    return title or None
 
 
 def detect_patent_metadata(text: str, filename: str = "") -> dict[str, Any]:
@@ -54,8 +78,10 @@ def detect_patent_metadata(text: str, filename: str = "") -> dict[str, Any]:
     genes = sorted({m.group(1).upper() for m in GENE_RE.finditer(text)})
     cells = sorted({m.group(1) for m in CELL_RE.finditer(text)})
     zh_ratio = len(re.findall(r"[\u4e00-\u9fff]", text)) / max(1, len(text))
+    title = extract_patent_title(text)
     return {
         "publication_number": pub,
+        "title": title,
         "authority": pub[:2] if pub else None,
         "target_genes": genes,
         "cell_lines": cells,
@@ -380,12 +406,15 @@ def extract_patent(
     ocr_adapter: Any = None,
     text_fallback: str | None = None,
     mode: str = "hybrid",
+    ocr_client: Any = None,
 ) -> dict[str, Any]:
     """完整执行一份专利的候选提取，返回带证据与 QC 的候选包。"""
     pdf = Path(pdf_path)
     inspection = inspect_pdf(pdf)
     page_range = tuple(profile["page_range"]) if profile.get("page_range") else None
-    if ocr_adapter is None and profile.get("use_local_ocr"):
+    region_ocr_adapter = None
+    client = ocr_client
+    if client is None and ocr_adapter is None and profile.get("use_local_ocr"):
         try:
             from nucleic.ocr import OCRClient
             client = OCRClient()
@@ -400,7 +429,15 @@ def extract_patent(
                 return base_adapter(page, pno, path)
         except Exception:
             ocr_adapter = None
-    pages = extract_pdf_pages(pdf, page_range=page_range, ocr_adapter=ocr_adapter)
+    # 嵌入图像表格区域 OCR：独立于整页 OCR 的 ocr_pages 限制，仅对表题下方嵌入大图做局部识别
+    if client is not None and profile.get("ocr_embedded_tables", True):
+        if ocr_adapter is None and profile.get("use_local_ocr") and ocr_client is None:
+            client = None  # 上面 OCRClient 初始化失败时不强行做区域 OCR
+        else:
+            def region_ocr_adapter(page, pno, path, clip, _client=client):  # type: ignore[misc]
+                return _client.recognize_region(path, pno, clip, dpi=300)
+    pages = extract_pdf_pages(pdf, page_range=page_range, ocr_adapter=ocr_adapter,
+                              region_ocr_adapter=region_ocr_adapter)
     all_text = "\n".join(p["text"] for p in pages["pages"])
     meta = detect_patent_metadata(all_text, pdf.name)
 
@@ -416,7 +453,9 @@ def extract_patent(
                             "image_only_pages": inspection["image_only_pages"]}),
     }, raw_bytes=raw_pdf_bytes)
     parser = ModificationParser()
-    gene = meta["target_genes"][0] if meta["target_genes"] else None
+    # 修复：禁止把全专利基因集合按字母序排序后的第一个基因当作默认靶基因（跨基因猜测）。
+    # 序列/测量候选的靶基因仅在行首、表头、合并单元格或明确“<GENE>靶基因”上下文有证据时填入。
+    gene = None
     cell = meta["cell_lines"][0] if meta["cell_lines"] else None
     running_context = extract_experiment_context(all_text)
 
@@ -512,10 +551,12 @@ def extract_patent(
             caption_cell = CELL_RE.search(" ".join(captions))
             if caption_cell:
                 page_context["cell_line_raw"] = caption_cell.group(1)
+            # 图像网格表由专门的双链结构化函数处理；空壳原生表格（无有效非空单元格）不作为文本表格解析
             tables = [{"table_id": t["table_id"], "rows": t["rows"], "physical_page": pno,
                        "caption": " | ".join(captions), "ocr": bool(t.get("ocr")),
                        "row_shift_risk": bool(t.get("row_shift_risk"))}
-                      for t in page["tables"]]
+                      for t in page["tables"]
+                      if not t.get("raster_grid") and any(str(c).strip() for r in (t.get("rows") or []) for c in r)]
             if not tables and not ocr_used:
                 tables = parse_inline_text_table(text, page_no=pno)
             table_ev_method = "pdf_ocr_table" if ocr_used else "pdf_native_table"
@@ -529,7 +570,7 @@ def extract_patent(
                     confidence=cf, physical_page=t.get("physical_page") or p,
                     printed_page=ppage, table_id=t["table_id"], table_row=r, table_col=c),
                 source_version_id=pdf_source_id, profile=profile,
-                default_gene=gene, default_cell=page_context.get("cell_line_raw") or cell,
+                default_gene=_page_explicit_gene(text), default_cell=page_context.get("cell_line_raw") or cell,
                 context=page_context, issues_out=table_issues,
                 extraction_method=table_ev_method))
             for issue in table_issues[before_issues:]:
@@ -620,7 +661,119 @@ def extract_patent(
             text_fallback, evidence_key=ev_key, source_version_id=src_id,
             parser=parser, default_gene=gene))
 
-    relations = match_relations(sequences, measurements)
+    # 第二层补充：嵌入位图双链序列表（如表 2）区域 OCR + 网格切分候选，全部绑定专利原生段落证据
+    from nucleic.image_tables import build_duplex_candidates_from_grid
+    native_text_pages = [p for p in pages["pages"] if p["confidence"] == "native" and p["text"].strip()]
+
+    def _native_page_evidence(pred) -> str | None:
+        for p in native_text_pages:
+            norm_t = p["text"].replace("＇", "'").replace("′", "'").replace("’", "'")
+            if pred(norm_t):
+                return store.add_evidence(
+                    pdf_source_id, raw_text=p["text"], extraction_method="pdf_text_layer",
+                    confidence="native", physical_page=p["physical_page"], printed_page=p["printed_page"])
+        return None
+
+    mod_def_ev = _native_page_evidence(lambda t: "mA" in t and "O-Me修饰" in t)
+    duplex_def_ev = _native_page_evidence(lambda t: ("SS正义链" in t or "正义链" in t) and "反义" in t)
+    duplex_table_reports: list[dict[str, Any]] = []
+    raster_relations: list[dict[str, Any]] = []
+    for p in pages["pages"]:
+        for rg in (p.get("raster_grids") or []):
+            if rg.get("error") or not rg.get("grid"):
+                if rg.get("error"):
+                    table_issues.append({"table_id": rg.get("table_id"), "physical_page": p["physical_page"],
+                                         "reason": "raster_table_region_ocr_failed",
+                                         "source_version_id": pdf_source_id, "publication_id": publication_id,
+                                         "risks": [rg["error"]]})
+                continue
+            pno = p["physical_page"]
+            grid = rg["grid"]
+            ev_ocr = store.add_evidence(
+                pdf_source_id,
+                raw_text=rg.get("ocr_text") or "\n".join(" | ".join(r) for r in grid["text_rows"]),
+                extraction_method="pdf_raster_table_ocr", confidence="ocr_low_confidence",
+                physical_page=pno, printed_page=p["printed_page"],
+                bbox_json=json_dump({
+                    "table_bbox": rg["bbox"], "clip_bbox": rg.get("clip_bbox"),
+                    "cache_key": rg.get("cache_key"),
+                    "grid_rows": grid["n_rows"], "grid_cols": grid["n_cols"],
+                    "caption": rg.get("caption"),
+                }), table_id=rg["table_id"])
+            evidence_log.append(ev_ocr)
+            parsed_grid = build_duplex_candidates_from_grid(
+                grid, physical_page=pno, table_id=rg["table_id"],
+                caption=rg.get("caption") or "", evidence_key=ev_ocr,
+                source_version_id=pdf_source_id, st25_entries=st25_global, patent_text=all_text,
+                gene_evidence_key=None, mod_def_evidence_key=mod_def_ev,
+                duplex_def_evidence_key=duplex_def_ev, parser=parser, caption_no=rg.get("caption_no"))
+            # 为每个确认靶基因单独绑定含 “<GENE>靶基因” 表述的原生页证据（优先本页原生证据）
+            gene_ev_cache: dict[str, str | None] = {}
+            for c in parsed_grid["candidates"]:
+                tg = c.get("target_gene")
+                if tg:
+                    if tg not in gene_ev_cache:
+                        gene_ev_cache[tg] = (
+                            _native_page_evidence(lambda t, g=tg: f"{g}靶基因" in t)
+                            or next((store.add_evidence(
+                                pdf_source_id, raw_text=np["text"], extraction_method="pdf_text_layer",
+                                confidence="native", physical_page=np["physical_page"],
+                                printed_page=np["printed_page"]) for np in native_text_pages
+                                if np["physical_page"] == pno), ev_ocr))
+                    c["gene_evidence_key"] = gene_ev_cache[tg]
+            offset = len(sequences)
+            sequences.extend(parsed_grid["candidates"])
+            for pr in parsed_grid["pair_relations"]:
+                a_idx, b_idx = pr["strand_index_pair"]
+                pr["strand_index_pair"] = [offset + a_idx, offset + b_idx]
+                raster_relations.append(pr)
+            duplex_table_reports.append({
+                "table_id": rg["table_id"], "physical_page": pno, "caption": rg.get("caption"),
+                "bbox": rg["bbox"], "cache_key": rg.get("cache_key"),
+                "n_grid_rows": grid["n_rows"], "n_grid_cols": grid["n_cols"],
+                "issue": parsed_grid.get("issue"), "roles": parsed_grid.get("roles"),
+                "parsed_rows": parsed_grid.get("rows") or [],
+            })
+
+    # 化合物名称别名归一（如表 2 名称列 RB-CTN-D1 与表 4 列名 D1）：
+    # 仅在尾段精确匹配测量表局部编号、映射唯一且同专利无冲突时归并，保留原始全称与依据
+    alias_map: dict[str, str] = {}
+    alias_issues: list[dict[str, Any]] = []
+    meas_cid_lookup = {str(m["compound_id"]).upper(): str(m["compound_id"])
+                       for m in measurements if m.get("compound_id")}
+    suffix_to_full: dict[str, set[str]] = {}
+    for s in sequences:
+        cid = str(s.get("compound_id") or "")
+        m_sfx = re.search(r"(?:^|[-_])((?:D|AD|SD|si)\d+)$", cid, re.I)
+        if cid and m_sfx and cid.upper() not in meas_cid_lookup:
+            suffix_to_full.setdefault(m_sfx.group(1).upper(), set()).add(cid)
+    for s in sequences:
+        cid = str(s.get("compound_id") or "")
+        m_sfx = re.search(r"(?:^|[-_])((?:D|AD|SD|si)\d+)$", cid, re.I)
+        if not (cid and m_sfx):
+            continue
+        sfx = m_sfx.group(1).upper()
+        target_meas_cid = meas_cid_lookup.get(sfx)
+        if target_meas_cid and len(suffix_to_full.get(sfx, ())) == 1:
+            s["original_compound_name"] = s.get("original_compound_name") or cid
+            s["compound_id"] = target_meas_cid
+            s["compound_alias_basis"] = f"table_full_name_suffix_equals_measurement_id:{cid}->{target_meas_cid}"
+            alias_map[cid] = target_meas_cid
+        elif target_meas_cid and len(suffix_to_full.get(sfx, ())) > 1:
+            alias_issues.append({"full_name": cid, "short_alias": target_meas_cid,
+                                 "reason": "ambiguous_multiple_full_names_for_alias"})
+    result_extra_bundle_flags = {
+        "enable_compound_alias_linking": True,
+        "compound_alias_map": alias_map,
+        "compound_alias_issues": alias_issues,
+    }
+    for ai in alias_issues:
+        table_issues.append({"table_id": "compound_alias_linking", "physical_page": None,
+                             "reason": "ambiguous_compound_alias_not_merged",
+                             "source_version_id": pdf_source_id, "publication_id": publication_id,
+                             "payload": ai})
+
+    relations = match_relations(sequences, measurements) + raster_relations
     linked_tables = link_cross_page_tables([t for p in pages["pages"] for t in p["tables"]])
     semantic = semantic_extract_interface([{"evidence_key": k} for k in evidence_log], mode=mode)
 
@@ -634,7 +787,9 @@ def extract_patent(
         "table_issues": table_issues,
         "semantic_layer": semantic, "parser_version": PARSER_VERSION,
         "tables_detected": linked_tables,
+        "raster_duplex_tables": duplex_table_reports,
         "extraction_mode": mode,
+        **result_extra_bundle_flags,
     }
     result["source_priority_report"] = reconcile_sources(result, mode=mode)
     result["relation_verification"] = verify_relations(store, result)
@@ -649,6 +804,10 @@ def _ensure_publication(store: Store, publication_id: int | None, meta: dict[str
             row = conn.execute("SELECT id FROM patent_publication WHERE publication_number=?",
                                (meta["publication_number"],)).fetchone()
             if row:
+                if meta.get("title"):
+                    conn.execute(
+                        "UPDATE patent_publication SET title=COALESCE(NULLIF(title,''), ?) WHERE id=?",
+                        (meta["title"], int(row["id"])))
                 return int(row["id"])
         return insert_row(conn, "patent_publication", {
             "authority": meta["authority"] or "UNKNOWN",
@@ -714,7 +873,25 @@ def persist_candidates(store: Store, bundle: dict[str, Any]) -> dict[str, Any]:
                 "status": "pending_review", "created_at": utc_now(),
             })
             counts["table_audit"] += 1
+        def _ev_id_by_key(key: str | None) -> int | None:
+            if not key:
+                return None
+            r = conn.execute("SELECT id FROM evidence WHERE evidence_key=?", (key,)).fetchone()
+            return int(r["id"]) if r else None
+
+        def _upsert_gene(symbol: str | None) -> int | None:
+            sym = str(symbol or "").strip().upper()
+            if not sym:
+                return None
+            grow = conn.execute("SELECT id FROM gene WHERE symbol=? ORDER BY id LIMIT 1", (sym,)).fetchone()
+            if grow:
+                return int(grow["id"])
+            return insert_row(conn, "gene", {
+                "symbol": sym, "taxonomy_id": None, "organism": "human", "source_gene_id": None,
+            })
+
         seq_by_cid: dict[str, list[int]] = {}
+        strand_ids_by_seq_index: list[int] = []
         seqid_to_strand: dict[int, int] = {}
         rev_by_cid: dict[str, int] = {}
         for idx, s in enumerate(bundle["sequences"]):
@@ -743,7 +920,13 @@ def persist_candidates(store: Store, bundle: dict[str, Any]) -> dict[str, Any]:
                 "compound_revision_id": rev_id, "role": inferred_role,
                 "role_raw": json_dump({"basis": s.get("role_basis"),
                                        "extraction_method": s.get("extraction_method"),
-                                       "source_priority": s.get("source_priority")}),
+                                       "source_priority": s.get("source_priority"),
+                                       "original_compound_name": s.get("original_compound_name"),
+                                       "compound_alias_basis": s.get("compound_alias_basis"),
+                                       "table_id": s.get("table_id"), "table_row": s.get("table_row"),
+                                       "cell_bbox": s.get("cell_bbox"),
+                                       "seq_id_basis": s.get("seq_id_basis"),
+                                       "target_gene": s.get("target_gene")}),
                 "seq_id_no": s.get("seq_id_no"),
                 "seq_id_scope": f"source_version:{s.get('source_version_id')}",
                 "raw_sequence": s["raw_sequence"], "raw_mod_notation": s.get("raw_mod_notation"),
@@ -758,6 +941,24 @@ def persist_candidates(store: Store, bundle: dict[str, Any]) -> dict[str, Any]:
                 insert_row(conn, "observation_evidence", {
                     "evidence_id": ev_row["id"], "entity_type": "strand", "entity_id": strand_id,
                     "field_path": "raw_sequence", "role": "supports",
+                })
+                if s.get("raw_mod_notation"):
+                    insert_row(conn, "observation_evidence", {
+                        "evidence_id": ev_row["id"], "entity_type": "strand", "entity_id": strand_id,
+                        "field_path": "modification_notation", "role": "supports",
+                    })
+            # 修饰语义定义（如 [0078] mA/mU/mC/mG 为 2'-O-Me 修饰）与靶基因段落证据绑定到对应字段
+            mod_def_ev_id = _ev_id_by_key(s.get("mod_definition_evidence_key"))
+            if mod_def_ev_id and s.get("raw_mod_notation"):
+                insert_row(conn, "observation_evidence", {
+                    "evidence_id": mod_def_ev_id, "entity_type": "strand", "entity_id": strand_id,
+                    "field_path": "modification_semantics", "role": "supports",
+                })
+            gene_ev_id = _ev_id_by_key(s.get("gene_evidence_key"))
+            if gene_ev_id and s.get("target_gene"):
+                insert_row(conn, "observation_evidence", {
+                    "evidence_id": gene_ev_id, "entity_type": "strand", "entity_id": strand_id,
+                    "field_path": "target_gene", "role": "supports",
                 })
             for ann in s["mod_result"]["annotations"]:
                 insert_row(conn, "mod_annotation", {
@@ -778,13 +979,19 @@ def persist_candidates(store: Store, bundle: dict[str, Any]) -> dict[str, Any]:
                     "created_at": utc_now(),
                 })
             seq_by_cid.setdefault(cid, []).append(strand_id)
+            strand_ids_by_seq_index.append(strand_id)
             rev_by_cid[cid] = rev_id
             if s.get("seq_id_no") is not None:
                 seqid_to_strand[int(s["seq_id_no"])] = strand_id
 
         for m in bundle["measurements"]:
             cid = m.get("compound_id")
-            strand_id = seq_by_cid.get(cid, [None])[0] if cid else None
+            # 优先把测量挂到明确角色为 antisense 且属于同一化合物的链所在修订（双链格式以反义链为粒度）
+            cands_for_m = seq_by_cid.get(cid, []) if cid else []
+            anti_rows = [conn.execute("SELECT id, compound_revision_id FROM strand WHERE id=? AND role='antisense'",
+                                      (sid,)).fetchone() for sid in cands_for_m]
+            anti_rows = [r for r in anti_rows if r is not None]
+            strand_id = int(anti_rows[0]["id"]) if anti_rows else (cands_for_m[0] if cands_for_m else None)
             if strand_id:
                 rev_id = conn.execute("SELECT compound_revision_id FROM strand WHERE id=?", (strand_id,)).fetchone()[0]
                 comp_row = conn.execute("SELECT compound_id FROM compound_revision WHERE id=?", (rev_id,)).fetchone()
@@ -809,12 +1016,14 @@ def persist_candidates(store: Store, bundle: dict[str, Any]) -> dict[str, Any]:
                     "compound_id": comp_id, "revision_no": int(max_rev) + 1, "status": "pending_review",
                     "created_at": utc_now(),
                 })
+            gene_id_val = _upsert_gene(m.get("target_gene"))
             exp_id = insert_row(conn, "experiment", {
                 "compound_revision_id": rev_id, "source_experiment_id": m.get("table_id"),
+                "gene_id": gene_id_val,
                 "cell_line_raw": m.get("cell_line_raw"),
                 "concentration_raw": m.get("concentration_raw"),
                 "time_raw": m.get("time_raw"),
-                "assay_method_raw": m.get("assay_definition"),
+                "assay_method_raw": m.get("assay_definition") or m.get("assay_method_raw"),
                 "delivery_method_raw": m.get("delivery_method_raw"),
                 "header_json": json_dump(m.get("header", [])),
                 "footnote": "\n".join(m.get("footnotes", [])) or None,
@@ -827,6 +1036,11 @@ def persist_candidates(store: Store, bundle: dict[str, Any]) -> dict[str, Any]:
                     "evidence_id": m_ev_row["id"], "entity_type": "experiment", "entity_id": exp_id,
                     "field_path": "experiment_conditions", "role": "supports",
                 })
+                if gene_id_val:
+                    insert_row(conn, "observation_evidence", {
+                        "evidence_id": m_ev_row["id"], "entity_type": "experiment", "entity_id": exp_id,
+                        "field_path": "target_gene", "role": "supports",
+                    })
             meas_id = insert_row(conn, "measurement", {
                 "experiment_id": exp_id, "source_location": f"{m.get('table_id')}#r{m.get('table_row')}c{m.get('table_col')}",
                 "raw_metric_name": m["raw_metric_name"], "raw_value": m["raw_value"],
@@ -858,6 +1072,27 @@ def persist_candidates(store: Store, bundle: dict[str, Any]) -> dict[str, Any]:
                 })
                 counts["relation"] += 1
         for rel in bundle["relations"]:
+            if "strand_index_pair" in rel:
+                idx_pair = rel.get("strand_index_pair") or []
+                if len(idx_pair) != 2 or not all(0 <= int(i) < len(strand_ids_by_seq_index) for i in idx_pair):
+                    continue
+                s_from, s_to = (strand_ids_by_seq_index[int(idx_pair[0])],
+                                strand_ids_by_seq_index[int(idx_pair[1])])
+                ev_id = _ev_id_by_key(rel.get("evidence_key"))
+                insert_row(conn, "relation", {
+                    "from_type": "strand", "from_id": s_from,
+                    "to_type": "strand", "to_id": s_to,
+                    "relation_type": rel.get("relation_type") or "duplex_pair",
+                    "evidence_id": ev_id,
+                    "match_basis": rel.get("match_basis") or "raster_table_row_duplex",
+                    "match_method": rel.get("match_method") or "table_row_pair_plus_complementarity",
+                    "candidates_json": json_dump({"original_compound_name": rel.get("original_compound_name"),
+                                                  "target_gene": rel.get("target_gene"),
+                                                  "note": rel.get("note")}),
+                    "status": rel.get("status", "candidate"), "created_at": utc_now(),
+                })
+                counts["relation"] += 1
+                continue
             if "pair" in rel:
                 sid_pair = rel.get("pair") or []
                 s_from = seqid_to_strand.get(int(sid_pair[0])) if len(sid_pair) == 2 else None
