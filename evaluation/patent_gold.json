@@ -1,0 +1,345 @@
+{
+  "source": "CN107365771B（广州市锐博生物科技有限公司，授权公告日 2020.11.10，PDF 文本层 + 内嵌 ST.25 序列表）",
+  "verification": "依据 PDF 第 14-17 页序列表、第 2 页权利要求、第 9-10 页实施例与表4逐项核对；程序辅助定位，人工逐条核对原文",
+  "gold_status": "developer_assisted_candidate_gold（未由独立第三人复核，不宣称为最终人工金标准）",
+  "sequences": [
+    {
+      "seq_id_no": 1,
+      "sequence": "CAGUUAUGGUCCAUCAGCUUUCUAA",
+      "moltype": "RNA",
+      "declared_length": 25,
+      "physical_page": 14
+    },
+    {
+      "seq_id_no": 2,
+      "sequence": "UUAGAAAGCUGAUGGACCAUAACUG",
+      "moltype": "RNA",
+      "declared_length": 25,
+      "physical_page": 14
+    },
+    {
+      "seq_id_no": 3,
+      "sequence": "UCCUCAGAUGGUGUCUGCUAUUGUA",
+      "moltype": "RNA",
+      "declared_length": 25,
+      "physical_page": 14
+    },
+    {
+      "seq_id_no": 4,
+      "sequence": "UACAAUAGCAGACACCAUCUGAGGA",
+      "moltype": "RNA",
+      "declared_length": 25,
+      "physical_page": 14
+    },
+    {
+      "seq_id_no": 5,
+      "sequence": "CAGAUCCAAGUCAACGUCUUGUUCA",
+      "moltype": "RNA",
+      "declared_length": 25,
+      "physical_page": 14
+    },
+    {
+      "seq_id_no": 6,
+      "sequence": "UGAACAAGACGUUGACUUGGAUCUG",
+      "moltype": "RNA",
+      "declared_length": 25,
+      "physical_page": 14
+    },
+    {
+      "seq_id_no": 7,
+      "sequence": "GAAUCUUUCAGAUGCUGCAACUAAA",
+      "moltype": "RNA",
+      "declared_length": 25,
+      "physical_page": 15
+    },
+    {
+      "seq_id_no": 8,
+      "sequence": "UUUAGUUGCAGCAUCUGAAAGAUUC",
+      "moltype": "RNA",
+      "declared_length": 25,
+      "physical_page": 15
+    },
+    {
+      "seq_id_no": 9,
+      "sequence": "AGGCUACUGUUGGAUUGAUUCGAAA",
+      "moltype": "RNA",
+      "declared_length": 25,
+      "physical_page": 15
+    },
+    {
+      "seq_id_no": 10,
+      "sequence": "UUUCGAAUCAAUCCAACAGUAGCCU",
+      "moltype": "RNA",
+      "declared_length": 25,
+      "physical_page": 15
+    },
+    {
+      "seq_id_no": 11,
+      "sequence": "GCAGCUGCUUUAUUCUCCCAUUGAA",
+      "moltype": "RNA",
+      "declared_length": 25,
+      "physical_page": 15
+    },
+    {
+      "seq_id_no": 12,
+      "sequence": "UUCAAUGGGAGAAUAAAGCAGCUGC",
+      "moltype": "RNA",
+      "declared_length": 25,
+      "physical_page": 15
+    },
+    {
+      "seq_id_no": 13,
+      "sequence": "GGCUUGGAAUGAGACUGCUGAUCUU",
+      "moltype": "RNA",
+      "declared_length": 25,
+      "physical_page": 16
+    },
+    {
+      "seq_id_no": 14,
+      "sequence": "AAGAUCAGCAGUCUCAUUCCAAGCC",
+      "moltype": "RNA",
+      "declared_length": 25,
+      "physical_page": 16
+    },
+    {
+      "seq_id_no": 15,
+      "sequence": "TCAAGATCATTGCTCCTCCTGAG",
+      "moltype": "DNA",
+      "declared_length": 23,
+      "physical_page": 16
+    },
+    {
+      "seq_id_no": 16,
+      "sequence": "ACATCTGCTGGAAGGTGGACA",
+      "moltype": "DNA",
+      "declared_length": 21,
+      "physical_page": 16
+    },
+    {
+      "seq_id_no": 17,
+      "sequence": "UUCUCCGAACGUGUCACGUTT",
+      "moltype": "DNA/RNA",
+      "declared_length": 21,
+      "physical_page": 16
+    },
+    {
+      "seq_id_no": 18,
+      "sequence": "ACGUGACACGUUCGGAGAATT",
+      "moltype": "DNA/RNA",
+      "declared_length": 21,
+      "physical_page": 16
+    },
+    {
+      "seq_id_no": 19,
+      "sequence": "GCTCGGGATGTTCACAACC",
+      "moltype": "DNA",
+      "declared_length": 19,
+      "physical_page": 16
+    },
+    {
+      "seq_id_no": 20,
+      "sequence": "CCCTGCAGCTACTCTTTGG",
+      "moltype": "DNA",
+      "declared_length": 19,
+      "physical_page": 17
+    }
+  ],
+  "duplex_pairs": [
+    [
+      1,
+      2
+    ],
+    [
+      3,
+      4
+    ],
+    [
+      5,
+      6
+    ],
+    [
+      7,
+      8
+    ],
+    [
+      9,
+      10
+    ],
+    [
+      11,
+      12
+    ],
+    [
+      13,
+      14
+    ]
+  ],
+  "modification_rules": [
+    {
+      "scope": "sense_strand_7_nt_from_5_and_3_end",
+      "standard_code": "2OMe",
+      "position_rule": "1-7,19-25",
+      "evidence": "说明书 [0078] mA/mU/mC/mG 为 2'-O-Me；[0105] SS 链 5' 端起 7 个与 3' 端起 7 个核苷酸经 2'-O-Me 修饰",
+      "physical_page": 11,
+      "status": "partial_rule_only（完整逐位修饰见第 8 页表2 图像，当前环境无本地 OCR）"
+    }
+  ],
+  "measurements": [
+    {
+      "compound_id": "D1",
+      "raw_value": "88",
+      "numeric_value": 88,
+      "raw_unit": "%",
+      "metric_type": "silencing_percent",
+      "cell_line": "HeLa",
+      "concentration": "100nM",
+      "time": "48h",
+      "assay_definition": "Real-Time PCR 抑制率 = (NC组mRNA相对水平 - siRNA组) / NC组mRNA相对水平",
+      "physical_page": 10,
+      "table_id": "表4",
+      "table_col": 2
+    },
+    {
+      "compound_id": "D2",
+      "raw_value": "90",
+      "numeric_value": 90,
+      "raw_unit": "%",
+      "metric_type": "silencing_percent",
+      "cell_line": "HeLa",
+      "concentration": "100nM",
+      "time": "48h",
+      "assay_definition": "Real-Time PCR 抑制率 = (NC组mRNA相对水平 - siRNA组) / NC组mRNA相对水平",
+      "physical_page": 10,
+      "table_id": "表4",
+      "table_col": 3
+    },
+    {
+      "compound_id": "D3",
+      "raw_value": "90",
+      "numeric_value": 90,
+      "raw_unit": "%",
+      "metric_type": "silencing_percent",
+      "cell_line": "HeLa",
+      "concentration": "100nM",
+      "time": "48h",
+      "assay_definition": "Real-Time PCR 抑制率 = (NC组mRNA相对水平 - siRNA组) / NC组mRNA相对水平",
+      "physical_page": 10,
+      "table_id": "表4",
+      "table_col": 4
+    },
+    {
+      "compound_id": "D4",
+      "raw_value": "89",
+      "numeric_value": 89,
+      "raw_unit": "%",
+      "metric_type": "silencing_percent",
+      "cell_line": "HeLa",
+      "concentration": "100nM",
+      "time": "48h",
+      "assay_definition": "Real-Time PCR 抑制率 = (NC组mRNA相对水平 - siRNA组) / NC组mRNA相对水平",
+      "physical_page": 10,
+      "table_id": "表4",
+      "table_col": 5
+    },
+    {
+      "compound_id": "D5",
+      "raw_value": "87",
+      "numeric_value": 87,
+      "raw_unit": "%",
+      "metric_type": "silencing_percent",
+      "cell_line": "HeLa",
+      "concentration": "100nM",
+      "time": "48h",
+      "assay_definition": "Real-Time PCR 抑制率 = (NC组mRNA相对水平 - siRNA组) / NC组mRNA相对水平",
+      "physical_page": 10,
+      "table_id": "表4",
+      "table_col": 6
+    },
+    {
+      "compound_id": "D6",
+      "raw_value": "91",
+      "numeric_value": 91,
+      "raw_unit": "%",
+      "metric_type": "silencing_percent",
+      "cell_line": "HeLa",
+      "concentration": "100nM",
+      "time": "48h",
+      "assay_definition": "Real-Time PCR 抑制率 = (NC组mRNA相对水平 - siRNA组) / NC组mRNA相对水平",
+      "physical_page": 10,
+      "table_id": "表4",
+      "table_col": 7
+    },
+    {
+      "compound_id": "D7",
+      "raw_value": "62",
+      "numeric_value": 62,
+      "raw_unit": "%",
+      "metric_type": "silencing_percent",
+      "cell_line": "HeLa",
+      "concentration": "100nM",
+      "time": "48h",
+      "assay_definition": "Real-Time PCR 抑制率 = (NC组mRNA相对水平 - siRNA组) / NC组mRNA相对水平",
+      "physical_page": 10,
+      "table_id": "表4",
+      "table_col": 8
+    }
+  ],
+  "cross_source_candidate_relations": [
+    {
+      "compound_id": "D1",
+      "seq_id_no_pair": [
+        1,
+        2
+      ],
+      "basis": "CMsiRNAdb 官方 TSV 中 CN107365771B 的 D1-D7 与双链对应关系（交叉来源候选，非独立人工核对）"
+    },
+    {
+      "compound_id": "D2",
+      "seq_id_no_pair": [
+        3,
+        4
+      ],
+      "basis": "CMsiRNAdb 官方 TSV 中 CN107365771B 的 D1-D7 与双链对应关系（交叉来源候选，非独立人工核对）"
+    },
+    {
+      "compound_id": "D3",
+      "seq_id_no_pair": [
+        5,
+        6
+      ],
+      "basis": "CMsiRNAdb 官方 TSV 中 CN107365771B 的 D1-D7 与双链对应关系（交叉来源候选，非独立人工核对）"
+    },
+    {
+      "compound_id": "D4",
+      "seq_id_no_pair": [
+        7,
+        8
+      ],
+      "basis": "CMsiRNAdb 官方 TSV 中 CN107365771B 的 D1-D7 与双链对应关系（交叉来源候选，非独立人工核对）"
+    },
+    {
+      "compound_id": "D5",
+      "seq_id_no_pair": [
+        9,
+        10
+      ],
+      "basis": "CMsiRNAdb 官方 TSV 中 CN107365771B 的 D1-D7 与双链对应关系（交叉来源候选，非独立人工核对）"
+    },
+    {
+      "compound_id": "D6",
+      "seq_id_no_pair": [
+        11,
+        12
+      ],
+      "basis": "CMsiRNAdb 官方 TSV 中 CN107365771B 的 D1-D7 与双链对应关系（交叉来源候选，非独立人工核对）"
+    },
+    {
+      "compound_id": "D7",
+      "seq_id_no_pair": [
+        13,
+        14
+      ],
+      "basis": "CMsiRNAdb 官方 TSV 中 CN107365771B 的 D1-D7 与双链对应关系（交叉来源候选，非独立人工核对）"
+    }
+  ]
+}
