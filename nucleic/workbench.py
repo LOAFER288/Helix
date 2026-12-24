@@ -190,13 +190,34 @@ def render_database_workbench() -> None:
     kinds = ["raw", "normalized", "approved", "training", "exceptions", "evidence"]
     chosen = col[0].selectbox("导出类别", kinds, key="n_exp_kind")
     fmt = col[1].selectbox("格式", ["helix_generic", "cm_sirnadb_tsv"], key="n_exp_format")
-    if col[2].button("生成导出文件"):
-        out = Path(tempfile.gettempdir()) / f"helix_{chosen}_{fmt}.tsv"
-        res = export_from_store(store, kind=chosen, out_path=out, format_name=fmt)
+    with connect(store.path) as _rc:
+        release_tags = [r["release_tag"] for r in _rc.execute("SELECT release_tag FROM release ORDER BY id DESC")]
+    rel_tag = None
+    if chosen in ("published", "training") and release_tags:
+        rel_tag = col[2].selectbox("指定发布版本 release_tag（published 必填，禁止静默选旧版）",
+                                   release_tags, key="n_exp_release_tag")
+    if col[3].button("生成导出文件"):
+        out = Path(tempfile.gettempdir()) / f"helix_{chosen}_{rel_tag or 'current'}_{fmt}.tsv"
+        try:
+            res = export_from_store(store, kind=chosen, out_path=out, format_name=fmt, release_tag=rel_tag)
+        except ValueError as exc:
+            st.error(f"导出被拒绝：{exc}")
+            res = None
         st.session_state["n_export_result"] = res
     if st.session_state.get("n_export_result"):
         res = st.session_state["n_export_result"]
-        st.success(f"已生成 {res['row_count']} 行，SHA-256 {res['sha256'][:16]}…")
+        if res is None:
+            st.stop()
+        st.success(f"已生成 {res['row_count']} 行，SHA-256 {res['sha256'][:16]}…"
+                   + (f" · 发布版本 {res.get('release_tag')}" if res.get("release_tag") else "")
+                   + f" · 数据性质 {res.get('data_grade')}")
+        if res.get("anomalies"):
+            st.warning(f"检测到 {len(res['anomalies'])} 项数据状态异常（冻结导出未被污染，详见导出报告）："
+                       + "; ".join(str(a.get("type")) for a in res["anomalies"][:3]))
+        if res.get("training_dataset"):
+            st.caption(f"训练集版本清单：{res['training_dataset']['dataset_tag']} · "
+                       f"内容哈希 {res['training_dataset']['content_hash'][:16]}… · "
+                       f"导出规则 {res['training_dataset']['export_rule_version']}")
         if res.get("audit_warnings"):
             st.warning(f"导出存在 {len(res['audit_warnings'])} 条修饰/方向可靠性告警：方向不可靠的 3'→5' 派生列已留空、"
                        "原始修饰记法保留，QC 已写入数据库 qc_issue，完整明细见导出报告 JSON。")

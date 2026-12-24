@@ -40,7 +40,8 @@ def can_transition(current: str, target: str) -> bool:
     if target == "approved":
         return current in ("pending_review", "revised")
     if target == "pending_review":
-        return current in ("normalized", "revised", "conflict", "insufficient_evidence")
+        # v0.7.3：已发布历史版本缺少内容哈希绑定时可退回待审，重新审核后再次发布（不篡改历史发布快照）
+        return current in ("normalized", "revised", "conflict", "insufficient_evidence", "published")
     if target == "normalized":
         return current == "candidate"
     if target in TERMINAL_STATES:

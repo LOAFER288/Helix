@@ -190,6 +190,30 @@ class TestRevisionEndToEnd(unittest.TestCase):
 
         new_exp = self.store.find("experiment", "compound_revision_id=?", (new_rev,))
         self.assertEqual(new_exp[0]["concentration_raw"], "5nM")
+        # v0.7.3：人工修订改变实验条件后必须绑定修订实际值与理由的新证据，不得沿用旧条件证据
+        from nucleic.db import connect, insert_row, sha256_bytes, sha256_text
+        with connect(self.db) as conn:
+            src = conn.execute("SELECT * FROM source_version LIMIT 1").fetchone()
+            rev_text = "D1 Hep3B 5nM 24h RT-PCR Inhibition 72.5%"
+            fp = Path(self.tmp.name) / "revised_condition.txt"
+            fp.write_text(rev_text, encoding="utf-8")
+            s_id = insert_row(conn, "source_version", {
+                "publication_id": src["publication_id"], "role": "pdf_body",
+                "source_namespace": "test", "path_ref": str(fp),
+                "sha256": sha256_bytes(fp.read_bytes()), "byte_size": fp.stat().st_size,
+                "media_type": "text/plain", "license_status": "public_patent",
+                "access_status": "local_restricted", "acquired_at": "2026-12-20T00:00:00Z"})
+            ev_id = insert_row(conn, "evidence", {
+                "source_version_id": s_id, "evidence_key": "ev_revised_cond", "raw_text": rev_text,
+                "raw_text_sha256": sha256_text(rev_text), "extraction_method": "plain_text_file",
+                "parser_version": "helix-patent-parser/0.1.0", "confidence": "native",
+                "created_at": "2026-12-20T00:00:00Z"})
+            conn.execute("DELETE FROM observation_evidence WHERE entity_type='experiment' AND entity_id=?",
+                         (new_exp[0]["id"],))
+            for field in ("cell_line_raw", "concentration_raw", "time_raw"):
+                insert_row(conn, "observation_evidence", {
+                    "evidence_id": ev_id, "entity_type": "experiment", "entity_id": new_exp[0]["id"],
+                    "field_path": field, "role": "supports"})
         new_meas = self.store.find("measurement", "experiment_id=?", (new_exp[0]["id"],))
         self.assertEqual(new_meas[0]["raw_value"], "85.2")                # 原值保留
         self.assertEqual(new_meas[0]["effective_raw_value"], "72.5")      # 有效修订值
@@ -318,6 +342,11 @@ class TestReleaseFreeze(unittest.TestCase):
                 "to_type": "strand", "to_id": self.ids["strand_id"],
                 "relation_type": "compound_seqid", "match_basis": "seq_id_no", "match_method": "rule",
                 "status": "confirmed", "evidence_id": ev_seed_id, "created_at": "2026-12-20T00:00:00Z"})
+        # v0.7.3：夹具的 SQL 历史审核事件无内容哈希绑定，保守判为需重新审核；
+        # 显式补写绑定当前科研内容哈希的审核通过事件（不放宽生产闸门）。
+        from nucleic.content_hash import insert_bound_approval
+        with connect(self.db) as conn:
+            insert_bound_approval(conn, self.ids["rev_id"], reviewer="owner", reason="seed verified")
 
     def tearDown(self):
         self.tmp.cleanup()

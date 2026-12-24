@@ -155,66 +155,114 @@ def to_cm_sirnadb_row(rec: dict[str, Any]) -> dict[str, str]:
 
 def build_cm_sirnadb_rows(store, *, kind: str = "approved",
                           audit_warnings: list[dict[str, Any]] | None = None,
-                          diagnostics: dict[str, Any] | None = None) -> list[dict[str, str]]:
+                          diagnostics: dict[str, Any] | None = None,
+                          release_tag: str | None = None) -> list[dict[str, str]]:
     """组装 CMsiRNAdb 风格正式行。
 
     粒度：一条反义链 × 一条有效测量（保留同一化合物的全部浓度/细胞/时间/方法/重复读数）。
     双链配对仅在存在已确认的 duplex_pair 关系（含证据）时填充 Sense_seqence；
     未知链类型与无证据配对绝不猜测。正式导出只接纳通过证据闸门的修订。
+    published 必须指定 release_tag，且只从经校验的冻结快照读取；approved/training 校验实时内容哈希绑定。
     方向转换不可靠时 3'→5' 派生列留空、原文列保留原样、持久化 QC 并输出告警。
     """
     from nucleic.association_guard import (DIRECTION_RELIABILITY_POLICY,
                                            sync_direction_reliability_qc)
+    from nucleic.content_hash import CONTENT_MANIFEST_VERSION, EXPORT_RULE_VERSION
     from nucleic.db import connect
     from nucleic.evidence_gate import gate_revisions_for_export
-    allowed_revs, gate_report = gate_revisions_for_export(store, kind)
+    from nucleic.frozen_view import open_frozen_connection
+
+    frozen_conn = None
+    frozen_meta: dict[str, Any] = {}
+    if kind == "published" or (kind == "training" and release_tag):
+        if not release_tag:
+            raise ValueError("published export requires explicit release_tag; silent historical version selection is forbidden")
+        frozen_conn, frozen_meta = open_frozen_connection(store, release_tag)
+        if diagnostics is not None:
+            diagnostics.update(frozen_meta)
+        conn = frozen_conn
+        allowed_revs = {int(r["id"]) for r in conn.execute("SELECT id FROM compound_revision")}
+        gate_report = {
+            "gate": "frozen_release_verified", "release_tag": release_tag,
+            "release_content_hash": frozen_meta["release_content_hash"],
+            "member_content_hashes": frozen_meta["member_content_hashes"],
+            "anomalies": frozen_meta["anomalies"], "checked": len(allowed_revs),
+            "passed": len(allowed_revs), "excluded_by_gate": 0, "failures": {},
+        }
+    elif kind in ("approved", "training"):
+        allowed_revs, gate_report = gate_revisions_for_export(store, kind)
+        conn = None  # 在下方 with connect 中打开实时库
+    else:
+        allowed_revs, gate_report = set(), {"gate": "not_applicable", "checked": 0, "passed": 0,
+                                            "excluded_by_gate": 0, "failures": {}}
+        conn = None
     if diagnostics is not None:
         diagnostics["gate_report"] = gate_report
         diagnostics["direction_reliability_policy"] = DIRECTION_RELIABILITY_POLICY
+        diagnostics["content_manifest_version"] = CONTENT_MANIFEST_VERSION
+        diagnostics["export_rule_version"] = EXPORT_RULE_VERSION
+        diagnostics.update(frozen_meta)
     if not allowed_revs:
+        if frozen_conn is not None:
+            frozen_conn.close()
         return []
-    with connect(store.path) as conn:
-        # 已确认的双链配对（必须有证据关联，且不跨修订）
-        confirmed_pairs = {
-            int(r["from_id"]): int(r["to_id"])
-            for r in conn.execute("""
-                SELECT r.from_id, r.to_id FROM relation r
-                JOIN strand sa ON sa.id=r.from_id AND sa.role='antisense'
-                JOIN strand ss ON ss.id=r.to_id AND ss.role='sense'
-                WHERE r.relation_type='duplex_pair' AND r.status IN ('confirmed','approved')
-                  AND r.evidence_id IS NOT NULL
-                  AND sa.compound_revision_id=ss.compound_revision_id
-            """)}
-        rows = conn.execute("""
-            SELECT cr.id AS rev_id, c.source_compound_id, p.publication_number, p.title,
-                   s.id AS strand_id, s.role,
-                   COALESCE(NULLIF(s.normalized_sequence,''), s.raw_sequence) AS seq,
-                   COALESCE(NULLIF(s.effective_mod_notation,''), s.raw_mod_notation) AS mod,
-                   cr.status, g.symbol AS target_gene, t.accession AS transcript_accession,
-                   e.id AS experiment_id, e.cell_line_raw, e.concentration_raw, e.time_raw,
-                   e.assay_method_raw,
-                   m.id AS measurement_id,
-                   COALESCE(NULLIF(m.effective_raw_value,''), m.raw_value) AS raw_value,
-                   COALESCE(NULLIF(m.effective_raw_unit,''), m.raw_unit) AS raw_unit,
-                   m.metric_type, m.sd
-            FROM compound_revision cr
-            JOIN compound c ON c.id = cr.compound_id
-            LEFT JOIN patent_publication p ON p.id = c.publication_id
-            JOIN strand s ON s.compound_revision_id = cr.id
-            LEFT JOIN experiment e ON e.compound_revision_id = cr.id
-            LEFT JOIN gene g ON g.id = e.gene_id
-            LEFT JOIN transcript t ON t.id = e.transcript_id
-            LEFT JOIN measurement m ON m.experiment_id = e.id AND m.metric_type='silencing_percent'
-            WHERE cr.revision_no = (SELECT MAX(cr2.revision_no) FROM compound_revision cr2
-                                    WHERE cr2.compound_id = cr.compound_id)
-            ORDER BY cr.id, s.id, e.id, m.id
-        """).fetchall()
-        sense_by_id = {
-            int(r["id"]): (r["seq"], r["mod"])
-            for r in conn.execute("SELECT id, COALESCE(NULLIF(normalized_sequence,''), raw_sequence) AS seq, "
-                                  "COALESCE(NULLIF(effective_mod_notation,''), raw_mod_notation) AS mod "
-                                  "FROM strand WHERE role='sense'")
-        }
+    try:
+        return _build_cm_rows_with_conn(store, conn, allowed_revs, audit_warnings)
+    finally:
+        if frozen_conn is not None:
+            frozen_conn.close()
+
+
+def _build_cm_rows_with_conn(store, conn, allowed_revs: set[int],
+                             audit_warnings: list[dict[str, Any]] | None) -> list[dict[str, str]]:
+    from nucleic.association_guard import sync_direction_reliability_qc
+    from nucleic.db import connect
+    _own = conn is None
+    if _own:
+        import sqlite3
+        conn = sqlite3.connect(str(store.path))
+        conn.row_factory = sqlite3.Row
+    # 已确认的双链配对（必须有证据关联，且不跨修订）
+    confirmed_pairs = {
+        int(r["from_id"]): int(r["to_id"])
+        for r in conn.execute("""
+            SELECT r.from_id, r.to_id FROM relation r
+            JOIN strand sa ON sa.id=r.from_id AND sa.role='antisense'
+            JOIN strand ss ON ss.id=r.to_id AND ss.role='sense'
+            WHERE r.relation_type='duplex_pair' AND r.status IN ('confirmed','approved')
+              AND r.evidence_id IS NOT NULL
+              AND sa.compound_revision_id=ss.compound_revision_id
+        """)}
+    rows = conn.execute("""
+        SELECT cr.id AS rev_id, c.source_compound_id, p.publication_number, p.title,
+               s.id AS strand_id, s.role,
+               COALESCE(NULLIF(s.normalized_sequence,''), s.raw_sequence) AS seq,
+               COALESCE(NULLIF(s.effective_mod_notation,''), s.raw_mod_notation) AS mod,
+               cr.status, g.symbol AS target_gene, t.accession AS transcript_accession,
+               e.id AS experiment_id, e.cell_line_raw, e.concentration_raw, e.time_raw,
+               e.assay_method_raw,
+               m.id AS measurement_id,
+               COALESCE(NULLIF(m.effective_raw_value,''), m.raw_value) AS raw_value,
+               COALESCE(NULLIF(m.effective_raw_unit,''), m.raw_unit) AS raw_unit,
+               m.metric_type, m.sd
+        FROM compound_revision cr
+        JOIN compound c ON c.id = cr.compound_id
+        LEFT JOIN patent_publication p ON p.id = c.publication_id
+        JOIN strand s ON s.compound_revision_id = cr.id
+        LEFT JOIN experiment e ON e.compound_revision_id = cr.id
+        LEFT JOIN gene g ON g.id = e.gene_id
+        LEFT JOIN transcript t ON t.id = e.transcript_id
+        LEFT JOIN measurement m ON m.experiment_id = e.id AND m.metric_type='silencing_percent'
+        WHERE cr.revision_no = (SELECT MAX(cr2.revision_no) FROM compound_revision cr2
+                                WHERE cr2.compound_id = cr.compound_id)
+        ORDER BY cr.id, s.id, e.id, m.id
+    """).fetchall()
+    sense_by_id = {
+        int(r["id"]): (r["seq"], r["mod"])
+        for r in conn.execute("SELECT id, COALESCE(NULLIF(normalized_sequence,''), raw_sequence) AS seq, "
+                              "COALESCE(NULLIF(effective_mod_notation,''), raw_mod_notation) AS mod "
+                              "FROM strand WHERE role='sense'")
+    }
     out: list[dict[str, str]] = []
     for r in rows:
         rec = dict(r)
@@ -277,6 +325,8 @@ def build_cm_sirnadb_rows(store, *, kind: str = "approved",
             "SD": rec["sd"] if rec["sd"] is not None else "",
             "metric_type": rec["metric_type"] or "",
         }))
+    if _own:
+        conn.close()
     return out
 
 
@@ -330,49 +380,81 @@ def preview_import(path: str | Path, *, column_map: dict[str, str] | None = None
     }
 
 
-def _export_rows(store, kind: str) -> list[dict[str, Any]]:
-    """从结构化库组装六类导出所需的行（只读）。"""
+def _export_rows(store, kind: str, *, release_tag: str | None = None,
+                 diagnostics: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    """从结构化库组装六类导出所需的行（只读）；published 只从冻结快照读取。"""
     from nucleic.db import connect
-    with connect(store.path) as conn:
-        strands = [dict(r) for r in conn.execute("""
-            SELECT s.*, cr.status AS revision_status, cr.qc_grade, cr.risk_tags_json,
-                   cr.revision_no, c.source_compound_id, c.publication_id,
-                   p.publication_number, p.family_id,
-                   (SELECT e.evidence_key FROM observation_evidence oe JOIN evidence e ON e.id = oe.evidence_id
-                    WHERE oe.entity_type='strand' AND oe.entity_id=s.id ORDER BY oe.id LIMIT 1) AS strand_evidence_key,
-                   (SELECT e.physical_page FROM observation_evidence oe JOIN evidence e ON e.id = oe.evidence_id
-                    WHERE oe.entity_type='strand' AND oe.entity_id=s.id ORDER BY oe.id LIMIT 1) AS strand_physical_page
-            FROM strand s
-            JOIN compound_revision cr ON cr.id = s.compound_revision_id
-            JOIN compound c ON c.id = cr.compound_id
-            LEFT JOIN patent_publication p ON p.id = c.publication_id
-            WHERE cr.revision_no = (SELECT MAX(cr2.revision_no) FROM compound_revision cr2
-                                    WHERE cr2.compound_id = cr.compound_id)
-            ORDER BY s.id
-        """)]
-        measurements = [dict(r) for r in conn.execute("""
-            SELECT m.*, e.compound_revision_id, e.id AS experiment_id,
-                   e.cell_line_raw, e.concentration_raw, e.time_raw,
-                   e.assay_method_raw, g.symbol AS target_gene
-            FROM measurement m
-            JOIN experiment e ON e.id = m.experiment_id
-            JOIN compound_revision cr ON cr.id = e.compound_revision_id
-            LEFT JOIN gene g ON g.id = e.gene_id
-            WHERE cr.revision_no = (SELECT MAX(cr2.revision_no) FROM compound_revision cr2
-                                    WHERE cr2.compound_id = cr.compound_id)
-            ORDER BY m.id
-        """)]
-        meas_evidence = {r["entity_id"]: r["evidence_key"] for r in conn.execute("""
-            SELECT oe.entity_id, e.evidence_key FROM observation_evidence oe
-            JOIN evidence e ON e.id = oe.evidence_id
-            WHERE oe.entity_type='measurement' ORDER BY oe.id""")}
-        qc_open = [dict(r) for r in conn.execute("SELECT * FROM qc_issue WHERE status='open'")]
-        review = [dict(r) for r in conn.execute("SELECT * FROM review_event ORDER BY id")]
-        evidence = [dict(r) for r in conn.execute("SELECT * FROM evidence ORDER BY id")]
-        releases = [dict(r) for r in conn.execute("SELECT * FROM release ORDER BY id")]
+    from nucleic.frozen_view import open_frozen_connection
+    frozen_conn = None
+    frozen_meta: dict[str, Any] = {}
+    if kind == "published" or (kind == "training" and release_tag):
+        if not release_tag:
+            raise ValueError("published export requires explicit release_tag; silent historical version selection is forbidden")
+        frozen_conn, frozen_meta = open_frozen_connection(store, release_tag)
+        conn = frozen_conn
+        if diagnostics is not None:
+            diagnostics.update(frozen_meta)
+    else:
+        import sqlite3
+        conn = sqlite3.connect(str(store.path))
+        conn.row_factory = sqlite3.Row
+    if diagnostics is not None and frozen_meta:
+        diagnostics["release_content_hash"] = frozen_meta["release_content_hash"]
+        diagnostics["anomalies"] = frozen_meta["anomalies"]
+    strands = [dict(r) for r in conn.execute("""
+        SELECT s.*, cr.status AS revision_status, cr.qc_grade, cr.risk_tags_json,
+               cr.revision_no, c.source_compound_id, c.publication_id,
+               p.publication_number, p.family_id,
+               (SELECT e.evidence_key FROM observation_evidence oe JOIN evidence e ON e.id = oe.evidence_id
+                WHERE oe.entity_type='strand' AND oe.entity_id=s.id ORDER BY oe.id LIMIT 1) AS strand_evidence_key,
+               (SELECT e.physical_page FROM observation_evidence oe JOIN evidence e ON e.id = oe.evidence_id
+                WHERE oe.entity_type='strand' AND oe.entity_id=s.id ORDER BY oe.id LIMIT 1) AS strand_physical_page
+        FROM strand s
+        JOIN compound_revision cr ON cr.id = s.compound_revision_id
+        JOIN compound c ON c.id = cr.compound_id
+        LEFT JOIN patent_publication p ON p.id = c.publication_id
+        WHERE cr.revision_no = (SELECT MAX(cr2.revision_no) FROM compound_revision cr2
+                                WHERE cr2.compound_id = cr.compound_id)
+        ORDER BY s.id
+    """)]
+    measurements = [dict(r) for r in conn.execute("""
+        SELECT m.*, e.compound_revision_id, e.id AS experiment_id,
+               e.cell_line_raw, e.concentration_raw, e.time_raw,
+               e.assay_method_raw, g.symbol AS target_gene
+        FROM measurement m
+        JOIN experiment e ON e.id = m.experiment_id
+        JOIN compound_revision cr ON cr.id = e.compound_revision_id
+        LEFT JOIN gene g ON g.id = e.gene_id
+        WHERE cr.revision_no = (SELECT MAX(cr2.revision_no) FROM compound_revision cr2
+                                WHERE cr2.compound_id = cr.compound_id)
+        ORDER BY m.id
+    """)]
+    meas_evidence = {r["entity_id"]: r["evidence_key"] for r in conn.execute("""
+        SELECT oe.entity_id, e.evidence_key FROM observation_evidence oe
+        JOIN evidence e ON e.id = oe.evidence_id
+        WHERE oe.entity_type='measurement' ORDER BY oe.id""")}
+    qc_open = [dict(r) for r in conn.execute("SELECT * FROM qc_issue WHERE status='open'")]
+    review = [dict(r) for r in conn.execute("SELECT * FROM review_event ORDER BY id")]
+    evidence = [dict(r) for r in conn.execute("SELECT * FROM evidence ORDER BY id")]
+    releases = [dict(r) for r in conn.execute("SELECT * FROM release ORDER BY id")]
     from nucleic.association_guard import sync_direction_reliability_qc
     from nucleic.evidence_gate import gate_revisions_for_export
-    allowed_revs, _ = gate_revisions_for_export(store, kind)
+    if frozen_conn is not None:
+        allowed_revs = {int(r["id"]) for r in conn.execute("SELECT id FROM compound_revision")}
+        gate_report = {
+            "gate": "frozen_release_verified", "release_tag": release_tag,
+            "release_content_hash": frozen_meta["release_content_hash"],
+            "member_content_hashes": frozen_meta["member_content_hashes"],
+            "anomalies": frozen_meta["anomalies"], "checked": len(allowed_revs),
+            "passed": len(allowed_revs), "excluded_by_gate": 0, "failures": {},
+        }
+    elif kind in ("approved", "training"):
+        allowed_revs, gate_report = gate_revisions_for_export(store, kind)
+    else:
+        allowed_revs, gate_report = set(), {"gate": "not_applicable", "checked": 0, "passed": 0,
+                                            "excluded_by_gate": 0, "failures": {}}
+    if diagnostics is not None:
+        diagnostics["gate_report"] = gate_report
     rows: list[dict[str, Any]] = []
     training_dir_excluded: list[dict[str, Any]] = []
     unreliable_strand_ids: set[int] = set()
@@ -405,8 +487,8 @@ def _export_rows(store, kind: str) -> list[dict[str, Any]]:
         for s in strands:
             status = s["revision_status"]
             rev_id = int(s["compound_revision_id"])
-            if kind in ("approved", "training") and (status not in ("approved", "published")
-                                                     or rev_id not in allowed_revs):
+            if kind in ("approved", "training", "published") and (status not in ("approved", "published")
+                                                                 or rev_id not in allowed_revs):
                 continue
             all_meas = meas_by_rev.get(rev_id) or []
             meas_list = all_meas if kind in ("raw", "normalized", "approved", "training", "exceptions") else []
@@ -483,6 +565,10 @@ def _export_rows(store, kind: str) -> list[dict[str, Any]]:
                          "table_col": e["table_col"] or "", "confidence": e["confidence"],
                          "extraction_method": e["extraction_method"], "parser_version": e["parser_version"],
                          "raw_text_sha256": e["raw_text_sha256"], "raw_text": e["raw_text"]})
+    if frozen_conn is not None:
+        frozen_conn.close()
+    else:
+        conn.close()
     return rows
 
 
@@ -523,18 +609,25 @@ def export_rows(rows: list[dict[str, Any]], *, format_name: str = "helix_generic
 
 
 def export_from_store(store, *, kind: str, out_path: str | Path,
-                      format_name: str = "helix_generic", filters: dict[str, Any] | None = None) -> dict[str, Any]:
-    """六类导出统一入口，同时登记 export_run、传递方向可靠性告警并落盘可查询导出报告。"""
+                      format_name: str = "helix_generic", filters: dict[str, Any] | None = None,
+                      release_tag: str | None = None) -> dict[str, Any]:
+    """六类导出统一入口；published/training 按明确版本与内容哈希可复现，登记 export_run 与训练集版本清单。"""
     from nucleic.association_guard import DIRECTION_RELIABILITY_POLICY
+    from nucleic.content_hash import (CONTENT_MANIFEST_VERSION, EXPORT_RULE_VERSION,
+                                      aggregate_content_hash)
     from nucleic.db import connect, insert_row
+    from nucleic.frozen_view import register_training_dataset
+    release_tag = release_tag or (filters or {}).get("release_tag")
+    if kind == "published" and not release_tag:
+        raise ValueError("published export requires explicit release_tag; silent historical version selection is forbidden")
     audit_warnings: list[dict[str, Any]] = []
     diagnostics: dict[str, Any] = {}
     # CMsiRNAdb 官方格式必须按已核实双链配对组装，不经通用逐链行直接映射，避免 sense/antisense 错配与重复计数
     if format_name == "cm_sirnadb_tsv":
         rows = build_cm_sirnadb_rows(store, kind=kind, audit_warnings=audit_warnings,
-                                     diagnostics=diagnostics)
+                                     diagnostics=diagnostics, release_tag=release_tag)
     else:
-        rows = _export_rows(store, kind)
+        rows = _export_rows(store, kind, release_tag=release_tag, diagnostics=diagnostics)
         # 通用导出同样对导出涉及链的方向不可靠情况给出可查询告警（不篡改其原始 effective_mod_notation）
         from nucleic.modifications import reverse_notation_direction as _r
         seen_s: set[tuple[int, str]] = set()
@@ -554,21 +647,63 @@ def export_from_store(store, *, kind: str, out_path: str | Path,
                         "action": "原始修饰记法保留；衍生 3'→5' 方向转换判不可靠；训练导出已按策略排除"})
     info = export_rows(rows, format_name=format_name, out_path=out_path, filters=filters)
     out_p = Path(out_path)
+    member_hashes = diagnostics.get("member_content_hashes") or []
+    if diagnostics.get("release_content_hash") and not member_hashes:
+        member_hashes = [diagnostics["release_content_hash"]]
+    dataset_manifest: dict[str, Any] | None = None
+    if kind == "training":
+        content_hash = diagnostics.get("release_content_hash") or aggregate_content_hash(
+            [str(v.get("content_hash") or "") for v in (diagnostics.get("gate_report") or {}).get("content_hashes", [])])
+        if not content_hash:
+            # 对已审核实时版本导出训练集：以通过闸门的修订内容哈希聚合成明确版本
+            from nucleic.content_hash import compute_revision_content_hash
+            with connect(store.path) as c:
+                hashes = [compute_revision_content_hash(store, rid, conn=c)
+                          for rid in sorted((diagnostics.get("gate_report") or {}).get("passed_revision_ids", []))]
+            content_hash = aggregate_content_hash(hashes)
+            member_hashes = hashes
+        dataset_tag = f"ds-{release_tag or 'approved'}-{content_hash[:12]}"
+        dataset_manifest = register_training_dataset(
+            store, dataset_tag=dataset_tag, release_tag=release_tag,
+            member_hashes=member_hashes or [content_hash],
+            export_rule_version=EXPORT_RULE_VERSION,
+            row_count=info["row_count"], file_sha256=info["sha256"], rows=rows)
+    release_id = None
+    if release_tag:
+        with connect(store.path) as c:
+            rr = c.execute("SELECT id FROM release WHERE release_tag=?", (release_tag,)).fetchone()
+            release_id = int(rr["id"]) if rr else None
+    data_grade = {
+        "raw": "raw_candidates_not_reviewed", "normalized": "normalized_candidates",
+        "approved": "approved_hash_verified", "training": "training_versioned_dataset",
+        "published": "published_frozen_snapshot", "exceptions": "exception_queue",
+        "evidence": "evidence_catalog",
+    }.get(kind, kind)
     report_payload = {
-        "export_kind": kind, "format_name": format_name, "out_path": str(out_p),
+        "export_kind": kind, "data_grade": data_grade, "format_name": format_name,
+        "out_path": str(out_p), "release_tag": release_tag,
+        "release_content_hash": diagnostics.get("release_content_hash"),
+        "member_content_hashes": member_hashes,
+        "anomalies": diagnostics.get("anomalies", []),
+        "content_manifest_version": CONTENT_MANIFEST_VERSION,
+        "export_rule_version": EXPORT_RULE_VERSION,
         "row_count": info["row_count"], "sha256": info["sha256"], "created_at": info["created_at"],
         "direction_reliability_policy": DIRECTION_RELIABILITY_POLICY,
         "audit_warning_count": len(audit_warnings), "audit_warnings": audit_warnings,
         "gate_report": diagnostics.get("gate_report"),
+        "training_dataset": dataset_manifest,
         "export_run_registration": "已写入 export_run 表（filter_json 含方向可靠性策略版本与告警计数）",
     }
     report_path = out_p.with_suffix(out_p.suffix + ".export_report.json")
     report_path.write_text(__import__("json").dumps(report_payload, ensure_ascii=False, indent=2), encoding="utf-8")
     with connect(store.path) as conn:
         insert_row(conn, "export_run", {
-            "release_id": None, "export_kind": kind, "file_format": format_name,
-            "filter_json": json_dump({"filters": filters or {},
+            "release_id": release_id, "export_kind": kind, "file_format": format_name,
+            "filter_json": json_dump({"filters": filters or {}, "release_tag": release_tag,
+                                      "data_grade": data_grade,
                                       "direction_policy_version": DIRECTION_RELIABILITY_POLICY["version"],
+                                      "content_manifest_version": CONTENT_MANIFEST_VERSION,
+                                      "export_rule_version": EXPORT_RULE_VERSION,
                                       "audit_warning_count": len(audit_warnings),
                                       "export_report_path": str(report_path)}),
             "row_count": info["row_count"],
@@ -578,8 +713,17 @@ def export_from_store(store, *, kind: str, out_path: str | Path,
     info["audit_warning_count"] = len(audit_warnings)
     info["direction_reliability_policy"] = DIRECTION_RELIABILITY_POLICY
     info["export_report_path"] = str(report_path)
+    info["data_grade"] = data_grade
+    info["release_tag"] = release_tag
+    info["release_content_hash"] = diagnostics.get("release_content_hash")
+    info["content_manifest_version"] = CONTENT_MANIFEST_VERSION
+    info["export_rule_version"] = EXPORT_RULE_VERSION
+    if dataset_manifest is not None:
+        info["training_dataset"] = dataset_manifest
     if diagnostics.get("gate_report") is not None:
         info["gate_report"] = diagnostics["gate_report"]
+    if diagnostics.get("anomalies"):
+        info["anomalies"] = diagnostics["anomalies"]
     return info
 
 

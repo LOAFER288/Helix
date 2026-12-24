@@ -105,10 +105,8 @@ class TestP0StrandExport(unittest.TestCase):
                     "to_id": ss, "relation_type": "duplex_pair", "status": "confirmed",
                     "match_basis": "reviewer_verified", "match_method": "reviewer_confirmed",
                     "evidence_id": ev_id, "created_at": "2026-12-20T00:00:00Z"})
-                insert_row(conn, "review_event", {
-                    "entity_type": "compound_revision", "entity_id": ids["rev_id"],
-                    "reviewer": "owner", "reviewed_at": "2026-12-20T00:00:00Z",
-                    "decision": "approve", "reason": "verified", "created_at": "2026-12-20T00:00:00Z"})
+                from nucleic.content_hash import insert_bound_approval
+                insert_bound_approval(conn, ids["rev_id"], reviewer="owner", reason="verified")
             rows = build_cm_sirnadb_rows(store, kind="approved")
             self.assertEqual(len(rows), 1)
             self.assertEqual(rows[0]["Antisense_seqence"], "AUGCUU")
@@ -132,10 +130,6 @@ class TestP0MultiMeasurementExport(unittest.TestCase):
             store = Store(db)
             ids = seed_compound(store, db, status="approved", value="85.2")
             with connect(db) as conn:
-                insert_row(conn, "review_event", {
-                    "entity_type": "compound_revision", "entity_id": ids["rev_id"],
-                    "reviewer": "owner", "reviewed_at": "2026-12-20T00:00:00Z",
-                    "decision": "approve", "reason": "verified", "created_at": "2026-12-20T00:00:00Z"})
                 ss = insert_row(conn, "strand", {
                     "compound_revision_id": ids["rev_id"], "role": "sense",
                     "raw_sequence": "AAGCAU", "normalized_sequence": "AAGCAU",
@@ -202,6 +196,8 @@ class TestP0MultiMeasurementExport(unittest.TestCase):
                         "to_id": eid, "relation_type": "compound_measurement", "match_basis": "verified",
                         "match_method": "reviewer_verified", "status": "confirmed", "evidence_id": first_m_ev,
                         "created_at": "2026-12-20T00:00:00Z"})
+                from nucleic.content_hash import insert_bound_approval
+                insert_bound_approval(conn, ids["rev_id"], reviewer="owner", reason="verified")
             rows = _export_rows(store, "approved")
             # 2 条链 × 6 条测量（每条链都对应全部测量，不覆盖、不合并跨条件）
             self.assertEqual(len(rows), 12)
@@ -225,11 +221,9 @@ class TestP0EvidenceGate(unittest.TestCase):
         self.db = Path(self.tmp.name) / "n.sqlite3"
         self.store = Store(self.db)
         self.ids = seed_compound(self.store, self.db, status="normalized")
+        from nucleic.content_hash import insert_bound_approval
         with connect(self.db) as conn:
-            insert_row(conn, "review_event", {
-                "entity_type": "compound_revision", "entity_id": self.ids["rev_id"],
-                "reviewer": "owner", "reviewed_at": "2026-12-20T00:00:00Z",
-                "decision": "approve", "reason": "verified", "created_at": "2026-12-20T00:00:00Z"})
+            insert_bound_approval(conn, self.ids["rev_id"], reviewer="owner", reason="verified")
 
     def tearDown(self):
         self.tmp.cleanup()

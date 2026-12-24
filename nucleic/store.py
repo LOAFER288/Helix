@@ -440,7 +440,7 @@ class Store:
                     raise ValueError(f"cannot approve: {blockers} open blocker QC issues")
                 if entity_type == "compound_revision":
                     from nucleic.evidence_gate import evaluate_evidence_gate
-                    gate = evaluate_evidence_gate(self, entity_type, entity_id, require_review=False)
+                    gate = evaluate_evidence_gate(self, entity_type, entity_id, require_review=False, conn=conn)
                     if not gate["ok"]:
                         raise ValueError("cannot approve: evidence gate failed: " + "; ".join(gate["failures"][:5]))
             if decision in ("revise",) or (revised_fields and decision == "approve" and entity_type == "compound_revision" and False):
@@ -463,9 +463,20 @@ class Store:
                           "insufficient_evidence": "insufficient_evidence"}
             target = status_map.get(decision, decision)
             self._set_status_conn(conn, entity_type, entity_id, target)
+            # 审核通过事件绑定「审核确定的科研内容版本」哈希，而非仅记录审核 ID
+            bound_hash: str | None = None
+            manifest_version: str | None = None
+            if decision == "approve":
+                from nucleic.content_hash import (CONTENT_MANIFEST_VERSION,
+                                                  bundle_content_hash,
+                                                  revision_bundle_from_conn)
+                root_rev_id = self._bundle_root(conn, entity_type, entity_id)
+                bound_hash = bundle_content_hash(revision_bundle_from_conn(conn, root_rev_id))
+                manifest_version = CONTENT_MANIFEST_VERSION
             review_id = insert_row(conn, "review_event", {
                 "entity_type": entity_type, "entity_id": entity_id, "reviewer": reviewer,
                 "reviewed_at": utc_now(), "decision": decision, "reason": reason,
+                "content_hash": bound_hash, "content_manifest_version": manifest_version,
                 "before_json": json_dump({"status": row["status"]}),
                 "after_json": json_dump({"status": target, "revised_fields": revised_fields or {}}),
                 "evidence_ids_json": json_dump(evidence_keys or []),
@@ -858,66 +869,8 @@ class Store:
 
     # ---- 发布冻结与重放 ----
     def _revision_bundle(self, conn: sqlite3.Connection, root_rev_id: int) -> dict[str, Any]:
-        rev = get_row(conn, "compound_revision", root_rev_id)
-        if not rev:
-            raise KeyError(f"compound_revision#{root_rev_id} not found")
-        comp = get_row(conn, "compound", rev["compound_id"])
-        strands = [dict(r) for r in conn.execute(
-            "SELECT * FROM strand WHERE compound_revision_id=? ORDER BY id", (root_rev_id,))]
-        strand_ids = [s["id"] for s in strands]
-        mods = []
-        occ = []
-        exps = []
-        meas = []
-        rels = []
-        ev_ids: set[int] = set()
-        if strand_ids:
-            q = ",".join("?" for _ in strand_ids)
-            mods = [dict(r) for r in conn.execute(
-                f"SELECT * FROM mod_annotation WHERE strand_id IN ({q}) ORDER BY id", strand_ids)]
-            occ += [dict(r) for r in conn.execute(
-                f"SELECT * FROM observation_evidence WHERE entity_type='strand' AND entity_id IN ({q}) ORDER BY id",
-                strand_ids)]
-        exps = [dict(r) for r in conn.execute(
-            "SELECT * FROM experiment WHERE compound_revision_id=? ORDER BY id", (root_rev_id,))]
-        exp_ids = [e["id"] for e in exps]
-        meas: list[dict[str, Any]] = []
-        meas_ids: list[int] = []
-        if exp_ids:
-            q = ",".join("?" for _ in exp_ids)
-            meas = [dict(r) for r in conn.execute(
-                f"SELECT * FROM measurement WHERE experiment_id IN ({q}) ORDER BY id", exp_ids)]
-            meas_ids = [m["id"] for m in meas]
-            if meas_ids:
-                qm = ",".join("?" for _ in meas_ids)
-                occ += [dict(r) for r in conn.execute(
-                    f"SELECT * FROM observation_evidence WHERE entity_type='measurement' AND entity_id IN ({qm}) ORDER BY id",
-                    meas_ids)]
-        entities = {("compound_revision", root_rev_id), ("compound", rev["compound_id"])}
-        entities |= {("strand", i) for i in strand_ids}
-        entities |= {("experiment", i) for i in exp_ids}
-        entities |= {("measurement", i) for i in meas_ids}
-        for rel in conn.execute("SELECT * FROM relation ORDER BY id"):
-            if (rel["from_type"], rel["from_id"]) in entities or (rel["to_type"], rel["to_id"]) in entities:
-                rels.append(dict(rel))
-        for oe in occ:
-            ev_ids.add(oe["evidence_id"])
-        for m in mods:
-            if m.get("evidence_id"):
-                ev_ids.add(m["evidence_id"])
-        for r in rels:
-            if r.get("evidence_id"):
-                ev_ids.add(r["evidence_id"])
-        evid = []
-        if ev_ids:
-            q = ",".join("?" for _ in ev_ids)
-            evid = [dict(r) for r in conn.execute(
-                f"SELECT * FROM evidence WHERE id IN ({q}) ORDER BY id", sorted(ev_ids))]
-        return {
-            "compound": comp, "compound_revision": rev, "strands": strands,
-            "mod_annotations": mods, "experiments": exps, "measurements": meas,
-            "relations": rels, "observation_evidence": occ, "evidence": evid,
-        }
+        from nucleic.content_hash import revision_bundle_from_conn
+        return revision_bundle_from_conn(conn, root_rev_id)
 
     def _bundle_root(self, conn: sqlite3.Connection, etype: str, eid: int) -> int:
         if etype == "compound_revision":
@@ -942,9 +895,15 @@ class Store:
 
     def create_release(self, *, release_tag: str, approved_by: str, basis: str,
                        entity_ids: list[tuple[str, int]]) -> int:
-        """仅允许已最终审核通过的实体冻结发布；冻结完整科研记录包（序列/修饰/实验/测量/关系/证据）。"""
+        """仅允许已最终审核通过且科研内容哈希与审核绑定一致的实体冻结发布。
+
+        审核校验、内容重算、冻结快照写入与状态更新在同一 SQLite 事务内完成，防止检查后、冻结前数据变化。
+        """
+        from nucleic.content_hash import (CONTENT_MANIFEST_VERSION, aggregate_content_hash,
+                                          bundle_content_hash)
+        from nucleic.evidence_gate import evaluate_evidence_gate
         with connect(self.path) as conn:
-            roots: list[tuple[str, int, int]] = []
+            roots: list[tuple[str, int, int, str]] = []
             for etype, eid in entity_ids:
                 try:
                     if etype != "compound_revision":
@@ -957,33 +916,39 @@ class Store:
                     raise ValueError(f"invalid release entity {etype}#{eid}: {exc}") from exc
                 if not row or row.get("status") != "approved":
                     raise ValueError(f"unapproved entity cannot be released: {etype}#{eid}")
-                from nucleic.evidence_gate import evaluate_evidence_gate
-                gate = evaluate_evidence_gate(self, "compound_revision", rev_id)
+                gate = evaluate_evidence_gate(self, "compound_revision", rev_id, conn=conn)
                 if not gate["ok"]:
                     raise ValueError(f"release evidence gate failed for {etype}#{eid}: "
                                      + "; ".join(gate["failures"][:5]))
-                roots.append((etype, eid, rev_id))
+                # 同一事务内冻结前重算内容哈希，杜绝检查与写入之间发生状态漂移
+                content_hash = bundle_content_hash(self._revision_bundle(conn, rev_id))
+                roots.append((etype, eid, rev_id, content_hash))
+            release_hash = aggregate_content_hash([h for _, _, _, h in roots])
             rid = insert_row(conn, "release", {
                 "release_tag": release_tag, "schema_version": SCHEMA_VERSION,
-                "approved_by": approved_by, "basis": basis, "created_at": utc_now(),
+                "approved_by": approved_by, "basis": basis, "content_hash": release_hash,
+                "created_at": utc_now(),
             })
-            for etype, eid, rev_id in roots:
+            for etype, eid, rev_id, content_hash in roots:
                 bundle = self._revision_bundle(conn, rev_id)
                 entity = get_row(conn, etype, eid)
                 frozen = {"entity_type": etype, "entity_id": eid,
                           "root_revision_id": rev_id, "entity": entity, "bundle": bundle,
+                          "content_hash": content_hash, "content_manifest_version": CONTENT_MANIFEST_VERSION,
                           "frozen_at": utc_now(), "schema_version": SCHEMA_VERSION}
                 payload = json_dump(frozen)
                 insert_row(conn, "release_member", {
                     "release_id": rid, "entity_type": etype, "entity_id": eid,
                     "frozen_json": payload, "bundle_sha256": sha256_text(payload),
+                    "content_hash": content_hash,
                 })
-            for _, _, rev_id in roots:
+            for _, _, rev_id, _ in roots:
                 conn.execute("UPDATE compound_revision SET status='published' WHERE id=?", (rev_id,))
             return rid
 
     def replay_release(self, release_tag: str) -> dict[str, Any]:
         """读取冻结发布包并校验其完整性；不依赖当前数据库行状态。"""
+        from nucleic.content_hash import bundle_content_hash
         with connect(self.path) as conn:
             rel = conn.execute("SELECT * FROM release WHERE release_tag=?", (release_tag,)).fetchone()
             if not rel:
@@ -995,10 +960,16 @@ class Store:
             payload = m["frozen_json"]
             digest = sha256_text(payload)
             parsed = json_load(payload, {})
+            frozen_bundle = parsed.get("bundle") or {}
+            content_hash = bundle_content_hash(frozen_bundle) if frozen_bundle else None
+            content_ok = (content_hash == m.get("content_hash")) if m.get("content_hash") else (content_hash is None)
             out_members.append({
                 "entity_type": m["entity_type"], "entity_id": m["entity_id"],
                 "bundle_sha256": digest, "checksum_ok": digest == m.get("bundle_sha256"),
+                "content_hash": content_hash, "recorded_content_hash": m.get("content_hash"),
+                "content_hash_ok": content_ok,
                 "frozen": parsed,
             })
         return {"release": dict(rel), "members": out_members,
-                "all_checksums_ok": all(m["checksum_ok"] for m in out_members)}
+                "all_checksums_ok": all(m["checksum_ok"] for m in out_members),
+                "all_content_hashes_ok": all(m["content_hash_ok"] for m in out_members)}

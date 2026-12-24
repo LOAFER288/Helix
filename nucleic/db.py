@@ -473,6 +473,38 @@ CREATE TABLE reference_import_run (
     UNIQUE(source_sha256, source_kind)
 );
 """),
+    # v0.7.3：科研内容哈希与审核/发布版本绑定、字段级证据适用范围、训练集版本清单
+    # 仅增量列与新表；不修改、不伪造任何历史审核事件或历史发布记录。
+    (5, """
+ALTER TABLE review_event ADD COLUMN content_hash TEXT;
+ALTER TABLE review_event ADD COLUMN content_manifest_version TEXT;
+ALTER TABLE release ADD COLUMN content_hash TEXT;
+ALTER TABLE release_member ADD COLUMN content_hash TEXT;
+ALTER TABLE observation_evidence ADD COLUMN scope_json TEXT;
+CREATE INDEX idx_review_event_content ON review_event(entity_type, entity_id, decision, id);
+
+CREATE TABLE training_dataset (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    dataset_tag TEXT NOT NULL UNIQUE,
+    release_tag TEXT,
+    content_hash TEXT NOT NULL,
+    export_rule_version TEXT NOT NULL,
+    row_count INTEGER NOT NULL,
+    file_sha256 TEXT NOT NULL,
+    manifest_json TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+-- 来源授权撤回审计表：source_version 不可变，撤回通过新增事件记录，不篡改历史原件登记
+CREATE TABLE source_revocation (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    source_version_id INTEGER NOT NULL REFERENCES source_version(id),
+    reason TEXT NOT NULL,
+    revoked_by TEXT NOT NULL,
+    revoked_at TEXT NOT NULL,
+    UNIQUE(source_version_id)
+);
+"""),
 ]
 
 

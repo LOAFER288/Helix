@@ -240,8 +240,13 @@ def verify_experiment_ownership_and_evidence(
     exp_oes = [dict(r) for r in conn.execute(
         "SELECT * FROM observation_evidence WHERE entity_type='experiment' AND entity_id=? ORDER BY id",
         (int(exp["id"]),))]
-    if strict_field_paths and not any(o.get("field_path") in ("experiment_conditions", "context", "target_gene") for o in exp_oes):
+    from nucleic.condition_evidence import CONDITION_FIELDS
+    if strict_field_paths and not any(o.get("field_path") in ("experiment_conditions", "context", "target_gene", *CONDITION_FIELDS)
+                                      for o in exp_oes):
         errors.append(f"missing_experiment_field_evidence:experiment#{exp['id']}")
+    if strict_field_paths:
+        from nucleic.condition_evidence import verify_condition_field_bindings
+        errors.extend(verify_condition_field_bindings(conn, exp, comp=comp, strict=True))
 
     exp_ev_ids = {int(o["evidence_id"]) for o in exp_oes if o.get("evidence_id") is not None}
     ev_map: dict[int, dict[str, Any]] = {}
