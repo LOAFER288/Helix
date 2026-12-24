@@ -61,12 +61,15 @@ def evidence_from_store(store: Any, *, source_version_id: int | None = None,
     """从 SQLite evidence 表收集 BR 辅助来源的局部原文窗口，保留真实 evidence_id 供回溯。"""
     if store is None:
         return []
-    conn = getattr(store, "conn", None)
-    if conn is None:
+    raw_conn = getattr(store, "conn", None)
+    if raw_conn is None:
         return []
+    import sqlite3
+    owned = isinstance(raw_conn, sqlite3.Connection) is False and callable(raw_conn)
+    conn = raw_conn() if owned else raw_conn
     sql = ("SELECT id, raw_text, extraction_method, physical_page, table_id, table_row, table_col "
-           "FROM evidence WHERE 1=1")
-    params: list[Any] = []
+           "FROM evidence WHERE extraction_method IN (?,?,?)")
+    params: list[Any] = sorted(_AUX_METHODS)
     if source_version_id is not None:
         sql += " AND source_version_id=?"
         params.append(int(source_version_id))
@@ -74,27 +77,31 @@ def evidence_from_store(store: Any, *, source_version_id: int | None = None,
     params.append(int(max_windows) * 3)
     windows: list[dict[str, Any]] = []
     seen: set[str] = set()
-    for row in conn.execute(sql, params):
-        method = str(row["extraction_method"] or "")
-        if method not in _AUX_METHODS:
-            continue
-        text = str(row["raw_text"] or "")
-        if not text or text in seen:
-            continue
-        seen.add(text)
-        windows.append({
-            "evidence_key": f"br_ev:{row['id']}",
-            "evidence_id": int(row["id"]),
-            "raw_text": text[:max_chars],
-            "extraction_method": method,
-            "physical_page": row["physical_page"],
-            "table_id": row["table_id"],
-            "table_row": row["table_row"],
-            "table_col": row["table_col"],
-            "origin": method,
-        })
-        if len(windows) >= max_windows:
-            break
+    try:
+        for row in conn.execute(sql, params):
+            method = str(row["extraction_method"] or "")
+            if method not in _AUX_METHODS:
+                continue
+            text = str(row["raw_text"] or "")
+            if not text or text in seen:
+                continue
+            seen.add(text)
+            windows.append({
+                "evidence_key": f"br_ev:{row['id']}",
+                "evidence_id": int(row["id"]),
+                "raw_text": text[:max_chars],
+                "extraction_method": method,
+                "physical_page": row["physical_page"],
+                "table_id": row["table_id"],
+                "table_row": row["table_row"],
+                "table_col": row["table_col"],
+                "origin": method,
+            })
+            if len(windows) >= max_windows:
+                break
+    finally:
+        if owned:
+            conn.close()
     return windows
 
 
