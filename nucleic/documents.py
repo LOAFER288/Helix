@@ -93,10 +93,11 @@ def _call_ocr_adapter(ocr_adapter: Callable, page: Any, pno: int, path: str | Pa
 
 
 _OCR_TABLE_CAPTION_RE = re.compile(r"(?:^|\n)\s*(?:表|Table)\s*\d+", re.IGNORECASE)
+_OCR_CAPTION_LINE_RE = re.compile(r"^\s*(?:表|Table)\s*(\d+)\b", re.IGNORECASE)
 
 
-def _rows_from_ocr_lines(lines: list[dict[str, Any]]) -> list[list[str]]:
-    """把 OCR 行按纵坐标聚成行（保留原有文本框文本，不猜测拆分合并单元格）。"""
+def _rows_with_cells_from_ocr_lines(lines: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
+    """把 OCR 行按纵坐标聚成行，并保留每个单元格的物理坐标与行/列身份。"""
     if not lines:
         return []
     items = [l for l in lines if str(l.get("text") or "").strip() and l.get("bbox")]
@@ -114,11 +115,62 @@ def _rows_from_ocr_lines(lines: list[dict[str, Any]]) -> list[list[str]]:
                                     for x in grouped[-1]["lines"]) / len(grouped[-1]["lines"])
         else:
             grouped.append({"cy": cy, "lines": [line]})
-    rows: list[list[str]] = []
-    for g in grouped:
-        cells = [str(l["text"]).strip() for l in sorted(g["lines"], key=lambda l: float(l["bbox"][0]))]
-        rows.append([c for c in cells if c])
-    return rows
+    out: list[list[dict[str, Any]]] = []
+    for r_idx, g in enumerate(grouped, start=1):
+        cells = [
+            {"text": str(l["text"]).strip(), "bbox": l["bbox"], "row": r_idx, "col": c_idx,
+             "score": l.get("score")}
+            for c_idx, l in enumerate(sorted(g["lines"], key=lambda l: float(l["bbox"][0])), start=1)
+            if str(l["text"]).strip()
+        ]
+        if cells:
+            out.append(cells)
+    return out
+
+
+def _rows_from_ocr_lines(lines: list[dict[str, Any]]) -> list[list[str]]:
+    """把 OCR 行按纵坐标聚成行（保留原有文本框文本，不猜测拆分合并单元格）。"""
+    return [[c["text"] for c in row] for row in _rows_with_cells_from_ocr_lines(lines)]
+
+
+def split_ocr_tables_by_caption(lines: list[dict[str, Any]], *, page_no: int,
+                                cache_key: str | None = None) -> list[dict[str, Any]]:
+    """单页多张 OCR 表格：按表题纵坐标切分，绝不把整页聚合成单张表。
+
+    返回每个表块的 rows（文本）、cells（含 bbox/行列）、caption、bbox 与 cache_key。
+    """
+    items = [l for l in (lines or []) if str(l.get("text") or "").strip() and l.get("bbox")]
+    if not items:
+        return []
+    captions = []
+    for l in items:
+        m = _OCR_CAPTION_LINE_RE.match(str(l.get("text") or "").strip())
+        if m:
+            captions.append({"no": int(m.group(1)), "y": float(l["bbox"][1]),
+                             "text": str(l["text"]).strip(), "bbox": l["bbox"]})
+    captions.sort(key=lambda c: c["y"])
+    if not captions:
+        return []
+    tables: list[dict[str, Any]] = []
+    for idx, cap in enumerate(captions):
+        y0 = cap["y"] - 2.0
+        y1 = captions[idx + 1]["y"] - 2.0 if idx + 1 < len(captions) else 1e9
+        seg = [l for l in items if y0 <= float(l["bbox"][1]) < y1
+               and not _OCR_CAPTION_LINE_RE.match(str(l.get("text") or "").strip())]
+        cells = _rows_with_cells_from_ocr_lines(seg)
+        rows = [[c["text"] for c in row] for row in cells]
+        if len(rows) < 3 or sum(1 for r in rows if len(r) >= 2) < 3:
+            continue
+        boxes = [c["bbox"] for row in cells for c in row]
+        bbox = [min(float(b[0]) for b in boxes), min(float(b[1]) for b in boxes),
+                max(float(b[2]) for b in boxes), max(float(b[3]) for b in boxes)]
+        tables.append({
+            "table_id": f"p{page_no}_ocr_t{idx + 1}", "physical_page": page_no,
+            "caption": cap["text"], "caption_no": cap["no"], "bbox": bbox,
+            "rows": rows, "cells": cells, "ocr": True,
+            "ocr_table_count_in_page": len(captions), "cache_key": cache_key,
+        })
+    return tables
 
 
 def extract_pdf_pages(
@@ -173,16 +225,10 @@ def extract_pdf_pages(
                 tables = []
         if ocr_used and include_tables and ocr_info and ocr_info.get("lines"):
             # 仅在 OCR 页出现明确表题（表N / Table N）且具备多行多列结构时才生成 OCR 表格候选；
-            # 其余 OCR 页只保留原始行与坐标（证据/审核用），避免把正文段落误判成表格。
+            # 按表题纵坐标切分单页多张表，并保留单元格 bbox、行列身份；其余 OCR 行仅作原始证据。
             if _OCR_TABLE_CAPTION_RE.search(ocr_text or ""):
-                rows = _rows_from_ocr_lines(ocr_info["lines"])
-                if len(rows) >= 3 and sum(1 for r in rows if len(r) >= 2) >= 3:
-                    tables.append({
-                        "table_id": f"p{pno}_ocr_t1", "physical_page": pno, "bbox": None,
-                        "rows": rows, "ocr": True,
-                        "ocr_table_count_in_page": len(_OCR_TABLE_CAPTION_RE.findall(ocr_text or "")),
-                        "cache_key": ocr_info.get("cache_key"),
-                    })
+                tables.extend(split_ocr_tables_by_caption(
+                    ocr_info["lines"], page_no=pno, cache_key=ocr_info.get("cache_key")))
         pages.append({
             "physical_page": pno, "printed_page": printed_page_marker(text),
             "text": text, "confidence": confidence, "ocr_used": ocr_used,
@@ -657,6 +703,12 @@ def semantic_extract_interface(
     cache: dict[str, dict[str, Any]] | None = None,
     model_name: str = "unconfigured",
     extra_instructions: str = "",
+    mode: str = "hybrid",
+    egress_authorized: bool = False,
+    cost_cap_cny: float | None = None,
+    cancel_check: Callable | None = None,
+    persistent_cache: Any = None,
+    source_licenses: list[str] | None = None,
 ) -> dict[str, Any]:
     """第三层复杂语义提取接口（局部证据 → 结构化输出 → 校验 → 证据绑定 → 缓存/预算/重试）。
 
@@ -686,13 +738,38 @@ def semantic_extract_interface(
     base = {"evidence_count": len(evidence), "calls_used": calls_used, "cache_hit": False,
             "cache_key": cache_key, "schema": SEMANTIC_SCHEMA, "parser_version": PARSER_VERSION,
             "model_name": model_name, "model_verified": False}
-    if cache_store.get(cache_key):
-        cached = dict(cache_store[cache_key])
-        cached.update({"cache_hit": True, "calls_used": 0, **{k: cached.get(k) for k in ("status",)}})
+    cached_entry = cache_store.get(cache_key) or (persistent_cache.get(cache_key) if persistent_cache else None)
+    if cached_entry:
+        cached = dict(cached_entry)
+        cached.update({"cache_hit": True, "calls_used": 0, "network_requests": 0,
+                       "status": cached.get("status"), "model_verified": False})
         return cached
+    base.update({"mode": mode, "egress_authorized": bool(egress_authorized),
+                 "network_requests": 0, "input_tokens": 0, "output_tokens": 0,
+                 "cost_cap_cny": cost_cap_cny, "estimated_cost_cny": 0.0})
     if model_adapter is None:
         return {**base, "status": "pending_verification", "validated": False, "records": [], "rejected": [],
                 "note": "未提供模型适配器；局部证据输入与 Schema 已就绪，未调用真实模型"}
+    from nucleic.semantic_budget import (SemanticBudgetController, check_egress_authorization,
+                                         extract_usage)
+    if isinstance(model_adapter, OpenAICompatibleSemanticAdapter):
+        ok, reason = check_egress_authorization(
+            egress_authorized=egress_authorized, source_licenses=source_licenses or [],
+            endpoint=model_adapter.base_url)
+        if not ok:
+            return {**base, "status": "egress_not_authorized", "validated": False,
+                    "records": [], "rejected": [], "note": f"资料外发授权校验未通过：{reason}"}
+        if not (cost_cap_cny and cost_cap_cny > 0):
+            return {**base, "status": "budget_exhausted", "validated": False,
+                    "records": [], "rejected": [],
+                    "note": "真实付费适配器需要显式金额上限 cost_cap_cny>0，未发起调用"}
+    controller = SemanticBudgetController(
+        max_calls=max_calls, cost_cap_cny=float(cost_cap_cny or 0.0),
+        timeout_seconds=timeout_seconds, max_retries=max_retries, cancel_check=cancel_check)
+    controller.network_requests = calls_used
+    if cancel_check and cancel_check():
+        return {**base, "status": "cancelled", "validated": False, "records": [], "rejected": [],
+                "note": "任务已取消，未发起调用"}
     if calls_used >= max_calls:
         return {**base, "status": "budget_exhausted", "validated": False, "records": [], "rejected": [],
                 "note": f"预算上限 max_calls={max_calls}，未发起调用（禁止无授权付费调用）"}
@@ -707,7 +784,16 @@ def semantic_extract_interface(
             with concurrent.futures.ThreadPoolExecutor(max_workers=1) as ex:
                 fut = ex.submit(model_adapter, prompt, SEMANTIC_SCHEMA)
                 raw = fut.result(timeout=timeout_seconds)
-            payload = json.loads(raw) if isinstance(raw, str) else raw
+            tin, tout, estimated = extract_usage(raw, prompt)
+            controller.record(input_tokens=tin, output_tokens=tout)
+            if estimated:
+                controller.status_log.append("token_usage_estimated_from_mock")
+            if isinstance(raw, str):
+                payload = json.loads(raw)
+            elif isinstance(raw, dict) and "response" in raw:
+                payload = json.loads(raw["response"]) if isinstance(raw["response"], str) else raw["response"]
+            else:
+                payload = raw
             last_error = ""
             break
         except (concurrent.futures.TimeoutError, TimeoutError) as exc:
@@ -719,8 +805,12 @@ def semantic_extract_interface(
     elapsed_ms = int((time.time() - started) * 1000)
     if last_error:
         status = "timeout" if last_error.startswith("timeout") else "adapter_error"
+        snap = controller.snapshot()
         return {**base, "status": status, "validated": False, "records": [], "rejected": [],
                 "calls_used": calls_used, "attempts": attempts, "elapsed_ms": elapsed_ms,
+                "network_requests": snap["network_requests"], "input_tokens": snap["input_tokens"],
+                "output_tokens": snap["output_tokens"], "estimated_cost_cny": snap["estimated_cost_cny"],
+                "status_log": snap["status_log"],
                 "note": f"模型调用失败（{last_error}），未生成任何无证据记录"}
     check = validate_semantic_output(payload, evidence)
     if not check["records"] and check["rejected"]:
@@ -729,10 +819,17 @@ def semantic_extract_interface(
         status = "partial"
     else:
         status = "ok"
+    snap = controller.snapshot()
     result = {**base, "status": status, "validated": bool(check["records"]) if check["valid"] else False,
               "records": check["records"], "rejected": check["rejected"], "errors": check["errors"],
               "calls_used": calls_used, "attempts": attempts, "elapsed_ms": elapsed_ms,
+              "network_requests": snap["network_requests"], "input_tokens": snap["input_tokens"],
+              "output_tokens": snap["output_tokens"], "estimated_cost_cny": snap["estimated_cost_cny"],
+              "status_log": snap["status_log"],
               "note": "Mock/自定义适配器路径验证通过；未经真实模型效果验证" if check["records"] else "校验或证据绑定未通过"}
     if check["records"] and status in ("ok", "partial"):
         cache_store[cache_key] = dict(result)
+        if persistent_cache is not None:
+            persistent_cache.put(cache_key, result, input_tokens=snap["input_tokens"],
+                                 output_tokens=snap["output_tokens"], cost_cny=snap["estimated_cost_cny"])
     return result

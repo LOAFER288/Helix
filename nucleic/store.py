@@ -46,6 +46,13 @@ class Store:
             elif not payload.get("sha256"):
                 raise ValueError("source sha256 or raw_bytes required")
             payload.setdefault("byte_size", 0)
+            # 同一原件重复导入时幂等复用既有不可变版本，避免因唯一约束中断提取任务
+            existing = conn.execute(
+                "SELECT id FROM source_version WHERE source_namespace=? AND sha256=? AND role=?",
+                (payload.get("source_namespace"), payload["sha256"], payload.get("role")),
+            ).fetchone()
+            if existing:
+                return int(existing["id"])
             source_id = insert_row(conn, "source_version", payload)
             if own:
                 conn.commit()
@@ -326,6 +333,9 @@ class Store:
         conn.execute(f"UPDATE {table} SET status=? WHERE id=?", (status, entity_id))
 
     def set_status(self, entity_type: str, entity_id: int, status: str) -> None:
+        # 审核通过/发布只能经 review() 与 create_release() 并过证据闸门，禁止直接改状态绕过审核
+        if status in ("approved", "published"):
+            raise ValueError(f"cannot set {status} directly; use review()/create_release() with evidence gate")
         with connect(self.path) as conn:
             self._set_status_conn(conn, entity_type, entity_id, status)
 
@@ -372,6 +382,11 @@ class Store:
                         "AND status='open' AND severity='blocker'", (entity_type, entity_id)).fetchone()["c"]
                 if blockers:
                     raise ValueError(f"cannot approve: {blockers} open blocker QC issues")
+                if entity_type == "compound_revision":
+                    from nucleic.evidence_gate import evaluate_evidence_gate
+                    gate = evaluate_evidence_gate(self, entity_type, entity_id, require_review=False)
+                    if not gate["ok"]:
+                        raise ValueError("cannot approve: evidence gate failed: " + "; ".join(gate["failures"][:5]))
             if decision in ("revise",) or (revised_fields and decision == "approve" and entity_type == "compound_revision" and False):
                 if entity_type != "compound_revision":
                     raise ValueError("revise currently applies to compound_revision only")
@@ -595,6 +610,12 @@ class Store:
                         ef[k] = v
             new_exp_id = insert_row(conn, "experiment", ef)
             exp_map[e["id"]] = new_exp_id
+            for oe in conn.execute(
+                    "SELECT * FROM observation_evidence WHERE entity_type='experiment' AND entity_id=?", (e["id"],)):
+                oe = dict(oe)
+                oe.pop("id", None)
+                oe["entity_id"] = new_exp_id
+                insert_row(conn, "observation_evidence", oe)
 
             old_meas = [dict(r) for r in conn.execute(
                 "SELECT * FROM measurement WHERE experiment_id=? ORDER BY id", (e["id"],))]
@@ -671,7 +692,10 @@ class Store:
             rel.pop("id", None)
             rel["from_id"] = id_map.get(src_key, rel["from_id"])
             rel["to_id"] = id_map.get(dst_key, rel["to_id"])
-            rel["status"] = "candidate" if rel["status"] == "confirmed" else rel["status"]
+            # 两端均精确映射到新修订的既有确认关系保留其确认状态；否则降级为候选待审
+            both_mapped = src_key in id_map and dst_key in id_map
+            if not both_mapped and rel["status"] == "confirmed":
+                rel["status"] = "candidate"
             rel["created_at"] = now
             insert_row(conn, "relation", rel)
 
@@ -829,6 +853,11 @@ class Store:
                     raise ValueError(f"invalid release entity {etype}#{eid}: {exc}") from exc
                 if not row or row.get("status") != "approved":
                     raise ValueError(f"unapproved entity cannot be released: {etype}#{eid}")
+                from nucleic.evidence_gate import evaluate_evidence_gate
+                gate = evaluate_evidence_gate(self, "compound_revision", rev_id)
+                if not gate["ok"]:
+                    raise ValueError(f"release evidence gate failed for {etype}#{eid}: "
+                                     + "; ".join(gate["failures"][:5]))
                 roots.append((etype, eid, rev_id))
             rid = insert_row(conn, "release", {
                 "release_tag": release_tag, "schema_version": SCHEMA_VERSION,

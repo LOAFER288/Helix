@@ -22,6 +22,8 @@ from nucleic.qc import quality_grade, risk_tags, run_qc
 from nucleic.sequence import (analyze_sequence, reverse_complement_edit_distance,
                               sequence_fingerprint, strip_modification_notation)
 from nucleic.store import Store
+from nucleic.workflow import (infer_strand_role, link_cross_page_tables,
+                              reconcile_sources, verify_relations)
 
 PUBLICATION_RE = re.compile(
     r"\b(WO\s?\d{8,9}\s?[A-Z]\d?|CN\s?\d{9}\s?[A-Z]|US\s?\d{7,11}\s?[A-Z]\d?|EP\s?\d{7,9}\s?[A-Z]\d?)\b",
@@ -261,8 +263,9 @@ def _table_measurement_candidates(tables: list[dict[str, Any]], *, evidence_key_
                                   source_version_id: int, profile: dict[str, Any],
                                   default_gene: str | None = None,
                                   default_cell: str | None = None,
-                                  context: dict[str, Any] | None = None,
-                                  issues_out: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
+                  context: dict[str, Any] | None = None,
+                  issues_out: list[dict[str, Any]] | None = None,
+                  extraction_method: str = "pdf_native_table") -> list[dict[str, Any]]:
     context = context or {}
     out: list[dict[str, Any]] = []
     for tab in tables:
@@ -355,6 +358,10 @@ def _table_measurement_candidates(tables: list[dict[str, Any]], *, evidence_key_
                     "delivery_method_raw": context.get("delivery_method_raw"),
                     "target_gene": gene,
                     "evidence_key": ev_key, "evidence_text": row_text,
+                    "extraction_method": extraction_method,
+                    "cell_bbox": ((tab.get("cells") or [])[r_idx - 2][c_idx].get("bbox")
+                                  if 0 <= r_idx - 2 < len(tab.get("cells") or [])
+                                  and c_idx < len((tab.get("cells") or [])[r_idx - 2]) else None),
                     "evidence_confidence": ev_conf,
                     "qc_issues": qc, "qc_grade": quality_grade(qc), "risk_tags": risk_tags(qc),
                 })
@@ -372,6 +379,7 @@ def extract_patent(
     st26_path: str | Path | None = None,
     ocr_adapter: Any = None,
     text_fallback: str | None = None,
+    mode: str = "hybrid",
 ) -> dict[str, Any]:
     """完整执行一份专利的候选提取，返回带证据与 QC 的候选包。"""
     pdf = Path(pdf_path)
@@ -446,8 +454,11 @@ def extract_patent(
         )
         evidence_log.append(ev_key)
         page_entries = [e for e in st25_global if _page_of(e["offset"]) == pno]
-        sequences.extend(_sequence_entries_to_candidates(
-            page_entries, evidence_key=ev_key, source_version_id=pdf_source_id, parser=parser))
+        st25_page_cands = _sequence_entries_to_candidates(
+            page_entries, evidence_key=ev_key, source_version_id=pdf_source_id, parser=parser)
+        for c in st25_page_cands:
+            c["extraction_method"] = "pdf_st25_cross_page"
+        sequences.extend(st25_page_cands)
 
     for page in pages["pages"]:
         pno = page["physical_page"]
@@ -484,9 +495,16 @@ def extract_patent(
         if page["confidence"] == "native" or ocr_used:
             ev_conf = "ocr_low_confidence" if ocr_used else "native"
             # ST.25 已跨页统一解析；此处仅提取正文/表格中的修饰序列
-            sequences.extend(_strand_candidates_from_text(
+            page_cands = _strand_candidates_from_text(
                 text, evidence_key=ev_key, source_version_id=pdf_source_id,
-                parser=parser, default_gene=gene, evidence_confidence=ev_conf))
+                parser=parser, default_gene=gene, evidence_confidence=ev_conf)
+            page_method = method if ocr_used else "pdf_text_layer"
+            for c in page_cands:
+                c["extraction_method"] = page_method
+                role, basis = infer_strand_role(text, c["normalized_sequence"])
+                c["role"] = role
+                c["role_basis"] = basis
+            sequences.extend(page_cands)
             page_context = {**running_context,
                             **{k: v for k, v in extract_experiment_context(text).items() if v}}
             captions = [ln.strip() for ln in text.splitlines()
@@ -512,7 +530,8 @@ def extract_patent(
                     printed_page=ppage, table_id=t["table_id"], table_row=r, table_col=c),
                 source_version_id=pdf_source_id, profile=profile,
                 default_gene=gene, default_cell=page_context.get("cell_line_raw") or cell,
-                context=page_context, issues_out=table_issues))
+                context=page_context, issues_out=table_issues,
+                extraction_method=table_ev_method))
             for issue in table_issues[before_issues:]:
                 issue["source_version_id"] = pdf_source_id
                 issue["publication_id"] = publication_id
@@ -527,9 +546,12 @@ def extract_patent(
             confidence="native", extraction_method="st25_text",
         )
         evidence_log.append(ev_key)
-        sequences.extend(_sequence_entries_to_candidates(
+        st25_file_cands = _sequence_entries_to_candidates(
             parse_st25(st_text), evidence_key=ev_key,
-            source_version_id=store.replay_evidence(ev_key)["source_version_id"], parser=parser))
+            source_version_id=store.replay_evidence(ev_key)["source_version_id"], parser=parser)
+        for c in st25_file_cands:
+            c["extraction_method"] = "st25_text"
+        sequences.extend(st25_file_cands)
 
     # ST.26 XML
     xml_path = Path(st26_path) if st26_path else None
@@ -542,9 +564,12 @@ def extract_patent(
             confidence="native", extraction_method="st26_xml", raw_bytes=raw_xml,
         )
         evidence_log.append(ev_key)
-        sequences.extend(_sequence_entries_to_candidates(
+        xml_cands = _sequence_entries_to_candidates(
             entries, evidence_key=ev_key,
-            source_version_id=store.replay_evidence(ev_key)["source_version_id"], parser=parser))
+            source_version_id=store.replay_evidence(ev_key)["source_version_id"], parser=parser)
+        for c in xml_cands:
+            c["extraction_method"] = "st26_xml"
+        sequences.extend(xml_cands)
 
     # 出版方辅助文本层（扫描件场景）；独立来源、独立证据，不冒充 PDF 文本层
     html_path = Path(publisher_html_path) if publisher_html_path else None
@@ -560,11 +585,14 @@ def extract_patent(
         evidence_log.append(aux_ev)
         aux_src_id = store.replay_evidence(aux_ev)["source_version_id"]
         st25_aux = parse_st25(aux_text)
-        sequences.extend(_sequence_entries_to_candidates(
-            st25_aux, evidence_key=aux_ev, source_version_id=aux_src_id, parser=parser))
-        sequences.extend(_strand_candidates_from_text(
+        aux_cands = _sequence_entries_to_candidates(
+            st25_aux, evidence_key=aux_ev, source_version_id=aux_src_id, parser=parser)
+        aux_text_cands = _strand_candidates_from_text(
             aux_text, evidence_key=aux_ev, source_version_id=aux_src_id,
-            parser=parser, default_gene=gene))
+            parser=parser, default_gene=gene)
+        for c in aux_cands + aux_text_cands:
+            c["extraction_method"] = "publisher_html_parse"
+        sequences.extend(aux_cands + aux_text_cands)
         html_tables = [{"table_id": f"html_t{idx}", "rows": rows}
                        for idx, rows in enumerate(parsed_html["tables"], start=1)]
         before_html_issues = len(table_issues)
@@ -574,7 +602,7 @@ def extract_patent(
                 aid, raw_text=rt, extraction_method="publisher_html_table",
                 confidence="auxiliary_text", table_id=t["table_id"], table_row=r, table_col=c),
             source_version_id=aux_src_id, profile=profile, default_gene=gene, default_cell=cell,
-            issues_out=table_issues))
+            issues_out=table_issues, extraction_method="publisher_html_table"))
         for issue in table_issues[before_html_issues:]:
             issue["source_version_id"] = aux_src_id
             issue["publication_id"] = publication_id
@@ -593,7 +621,8 @@ def extract_patent(
             parser=parser, default_gene=gene))
 
     relations = match_relations(sequences, measurements)
-    semantic = semantic_extract_interface([{"evidence_key": k} for k in evidence_log])
+    linked_tables = link_cross_page_tables([t for p in pages["pages"] for t in p["tables"]])
+    semantic = semantic_extract_interface([{"evidence_key": k} for k in evidence_log], mode=mode)
 
     result = {
         "publication_id": publication_id, "metadata": meta,
@@ -604,7 +633,11 @@ def extract_patent(
         "relations": relations, "evidence_keys": evidence_log,
         "table_issues": table_issues,
         "semantic_layer": semantic, "parser_version": PARSER_VERSION,
+        "tables_detected": linked_tables,
+        "extraction_mode": mode,
     }
+    result["source_priority_report"] = reconcile_sources(result, mode=mode)
+    result["relation_verification"] = verify_relations(store, result)
     return result
 
 
@@ -665,8 +698,10 @@ def match_relations(sequences: list[dict[str, Any]], measurements: list[dict[str
 
 def persist_candidates(store: Store, bundle: dict[str, Any]) -> dict[str, Any]:
     """将候选包写入结构化库（原始值、标准化值、QC 与证据分离）。"""
+    from nucleic.workflow import persist_source_conflicts
     counts = {"compound": 0, "strand": 0, "mod_annotation": 0, "experiment": 0,
               "measurement": 0, "relation": 0, "table_audit": 0}
+    counts["source_conflicts"] = persist_source_conflicts(store, bundle)
     with connect(store.path) as conn:
         for issue in bundle.get("table_issues") or []:
             insert_row(conn, "table_audit", {
@@ -695,13 +730,20 @@ def persist_candidates(store: Store, bundle: dict[str, Any]) -> dict[str, Any]:
                     "id_scope": "publication", "status": "candidate",
                 })
                 counts["compound"] += 1
+            max_rev = conn.execute(
+                "SELECT COALESCE(MAX(revision_no), 0) AS n FROM compound_revision WHERE compound_id=?",
+                (comp_id,)).fetchone()["n"]
             rev_id = insert_row(conn, "compound_revision", {
-                "compound_id": comp_id, "revision_no": 1, "status": "normalized",
+                "compound_id": comp_id, "revision_no": int(max_rev) + 1, "status": "normalized",
                 "qc_grade": s["qc_grade"], "risk_tags_json": json_dump(s["risk_tags"]),
                 "parse_version": PARSER_VERSION, "created_at": utc_now(),
             })
+            inferred_role = s.get("role") if s.get("role") in ("antisense", "sense") else "unknown"
             strand_id = insert_row(conn, "strand", {
-                "compound_revision_id": rev_id, "role": "unknown", "role_raw": None,
+                "compound_revision_id": rev_id, "role": inferred_role,
+                "role_raw": json_dump({"basis": s.get("role_basis"),
+                                       "extraction_method": s.get("extraction_method"),
+                                       "source_priority": s.get("source_priority")}),
                 "seq_id_no": s.get("seq_id_no"),
                 "seq_id_scope": f"source_version:{s.get('source_version_id')}",
                 "raw_sequence": s["raw_sequence"], "raw_mod_notation": s.get("raw_mod_notation"),
@@ -748,16 +790,25 @@ def persist_candidates(store: Store, bundle: dict[str, Any]) -> dict[str, Any]:
                 comp_row = conn.execute("SELECT compound_id FROM compound_revision WHERE id=?", (rev_id,)).fetchone()
                 comp_id = comp_row[0]
             else:
-                comp_id = insert_row(conn, "compound", {
-                    "publication_id": bundle["publication_id"],
-                    "source_compound_id": cid or "UNLINKED",
-                    "id_scope": "publication", "status": "candidate",
-                })
+                unlinked = conn.execute(
+                    "SELECT id FROM compound WHERE publication_id=? AND id_scope='publication' "
+                    "AND source_compound_id='UNLINKED'", (bundle["publication_id"],)).fetchone()
+                if unlinked:
+                    comp_id = int(unlinked["id"])
+                else:
+                    comp_id = insert_row(conn, "compound", {
+                        "publication_id": bundle["publication_id"],
+                        "source_compound_id": "UNLINKED",
+                        "id_scope": "publication", "status": "candidate",
+                    })
+                    counts["compound"] += 1
+                max_rev = conn.execute(
+                    "SELECT COALESCE(MAX(revision_no), 0) AS n FROM compound_revision WHERE compound_id=?",
+                    (comp_id,)).fetchone()["n"]
                 rev_id = insert_row(conn, "compound_revision", {
-                    "compound_id": comp_id, "revision_no": 1, "status": "pending_review",
+                    "compound_id": comp_id, "revision_no": int(max_rev) + 1, "status": "pending_review",
                     "created_at": utc_now(),
                 })
-                counts["compound"] += 1
             exp_id = insert_row(conn, "experiment", {
                 "compound_revision_id": rev_id, "source_experiment_id": m.get("table_id"),
                 "cell_line_raw": m.get("cell_line_raw"),
@@ -770,6 +821,12 @@ def persist_candidates(store: Store, bundle: dict[str, Any]) -> dict[str, Any]:
                 "status": "candidate", "created_at": utc_now(),
             })
             counts["experiment"] += 1
+            m_ev_row = conn.execute("SELECT id FROM evidence WHERE evidence_key=?", (m["evidence_key"],)).fetchone()
+            if m_ev_row:
+                insert_row(conn, "observation_evidence", {
+                    "evidence_id": m_ev_row["id"], "entity_type": "experiment", "entity_id": exp_id,
+                    "field_path": "experiment_conditions", "role": "supports",
+                })
             meas_id = insert_row(conn, "measurement", {
                 "experiment_id": exp_id, "source_location": f"{m.get('table_id')}#r{m.get('table_row')}c{m.get('table_col')}",
                 "raw_metric_name": m["raw_metric_name"], "raw_value": m["raw_value"],
@@ -807,10 +864,14 @@ def persist_candidates(store: Store, bundle: dict[str, Any]) -> dict[str, Any]:
                 s_to = seqid_to_strand.get(int(sid_pair[1])) if len(sid_pair) == 2 else None
                 if not s_from or not s_to:
                     continue
+                ev_row_rel = (conn.execute("SELECT id FROM evidence WHERE evidence_key=?",
+                                           (rel["evidence_key"],)).fetchone()
+                              if rel.get("evidence_key") else None)
                 insert_row(conn, "relation", {
                     "from_type": "strand", "from_id": s_from,
                     "to_type": "strand", "to_id": s_to,
                     "relation_type": "duplex_pair",
+                    "evidence_id": ev_row_rel["id"] if ev_row_rel else None,
                     "match_basis": rel.get("match_basis") or "adjacent_seq_id_plus_complementarity",
                     "match_method": "deterministic_complementarity",
                     "candidates_json": json_dump({"seq_id_pair": sid_pair,
@@ -824,11 +885,11 @@ def persist_candidates(store: Store, bundle: dict[str, Any]) -> dict[str, Any]:
             cid = rel.get("compound_id")
             cand_ids = seq_by_cid.get(cid, []) if cid else []
             rid = rev_by_cid.get(cid) if cid else None
+            if not rid or not cand_ids:
+                continue  # 无真实端点时不写占位关系，进入 table_audit 待审
             insert_row(conn, "relation", {
-                "from_type": "compound_revision" if rid else "compound_id",
-                "from_id": rid or 0,
-                "to_type": "strand" if cand_ids else "measurement_candidate",
-                "to_id": cand_ids[0] if cand_ids else 0,
+                "from_type": "compound_revision", "from_id": rid,
+                "to_type": "strand", "to_id": cand_ids[0],
                 "relation_type": "compound_seqid",
                 "match_basis": rel["match_basis"], "match_method": "deterministic",
                 "candidates_json": json_dump({"compound_id": cid, "strand_ids": cand_ids,

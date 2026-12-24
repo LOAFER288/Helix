@@ -11,6 +11,7 @@ from __future__ import annotations
 import difflib
 import os
 import tempfile
+import time
 from pathlib import Path
 
 import streamlit as st
@@ -138,12 +139,18 @@ def render_database_workbench() -> None:
                 replay = _evidence_for(store, ev["evidence_key"])
                 st.markdown(f"**证据 `{ev['evidence_key']}`** · 物理页 {ev['physical_page']} · 印刷页 {ev['printed_page']} · 表 {ev['table_id']} · 置信度 {ev['confidence']} · 重放状态 {replay['status'] if replay else 'N/A'}")
                 st.code(ev["raw_text"][:1200], language=None)
+        # 不使用虚构实验方法或证据占位值：仅以库中真实字段与重放通过的证据键判定
+        real_ev_key = evs[0]["evidence_key"] if evs else None
+        replay_info = _evidence_for(store, real_ev_key) if real_ev_key else None
+        replay_ok = bool(replay_info and replay_info.get("replayed_ok"))
         adm = training_admission({**rec, "sequence": rec["normalized_sequence"] or rec["raw_sequence"],
                                   "mod_annotations": bool(rec["raw_mod_notation"]),
-                                  "assay_definition": "RT-PCR" if rec["metric_type"] == "silencing_percent" else None,
-                                  "review_status": rec["status"], "evidence_id": "present",
+                                  "assay_definition": rec.get("assay_method_raw"),
+                                  "review_status": rec["status"],
+                                  "evidence_id": real_ev_key if replay_ok else None,
                                   "qc_grade": rec["qc_grade"]})
-        st.caption(f"训练准入：{'通过' if adm['admitted'] else '未通过'} · 缺口 {adm['missing']}")
+        st.caption(f"训练准入：{'通过' if adm['admitted'] else '未通过'} · 缺口 {adm['missing']}"
+                   "（已移除虚构实验方法与证据占位值；正式训练导出还需经证据闸门与审核事件核验）")
 
     st.divider()
     st.markdown("**表格风险审查队列（缺格/错行等异常表格不进入正式测量数据）**")
@@ -258,6 +265,9 @@ def render_extraction_workbench() -> None:
             use_ocr = st.checkbox("启用局部 OCR（独立 OCR 环境；无引擎时标记低置信度）", key="n_ocr")
             ocr_pages_txt = st.text_input("仅 OCR 指定页码（逗号分隔，如 10,11；留空为全部扫描页）", key="n_ocr_pages")
             html_fallback = st.checkbox("允许出版方辅助文本层（扫描件）", value=True, key="n_htmlfb")
+            mode = st.selectbox("混合式提取模式", ["hybrid", "rule_first", "local_ocr", "semantic_assist"],
+                                key="n_mode", help="真实付费模型默认关闭；semantic_assist 仅启用局部语义候选并需通过证据绑定")
+            st.caption(f"来源优先级（当前模式 {mode}）：ST.26 XML → ST.25 → HTML → PDF 原生文本/表格 → 局部 OCR → 语义辅助；冲突保留双来源，不自动覆盖。")
         nl = st.text_area("自然语言任务描述（生成配置草案，本阶段不调用 LLM）", key="n_nl")
         if st.button("生成配置草案") and nl.strip():
             st.json(nl_to_profile(nl))
@@ -292,7 +302,7 @@ def render_extraction_workbench() -> None:
                         created = create_task(store, task_id=task_id, profile_key=preset,
                                               profile_overrides=profile, input_paths=[pdf_path])
                         bundle = extract_patent(store, pdf_path=pdf_path, profile=profile,
-                                                publisher_html_path=html_path)
+                                                publisher_html_path=html_path, mode=mode)
                         counts = persist_candidates(store, bundle)
                         st.session_state["n_last_bundle"] = {
                             "task_id": created["task"]["task_id"],
@@ -303,6 +313,11 @@ def render_extraction_workbench() -> None:
                             "sequence_candidates": len(bundle["sequences"]),
                             "measurement_candidates": len(bundle["measurements"]),
                             "table_issues": bundle.get("table_issues", [])[:10],
+                            "source_priority_report": bundle.get("source_priority_report"),
+                            "source_conflicts": len(bundle.get("source_conflicts") or []),
+                            "relation_verification": bundle.get("relation_verification"),
+                            "ocr_tables_detected": len([t for t in bundle.get("tables_detected", [])
+                                                        if t.get("ocr")]),
                         }
                     else:
                         st.warning("独立 ST.25/ST.26 文件请通过命令行或 ST.26 附件配合 PDF 导入")
@@ -453,6 +468,24 @@ def render_review_workbench() -> None:
                 except Exception as exc:
                     st.error(f"修订失败：{exc}")
     st.divider()
+    st.markdown("**正式审核准入检查与发布（原件哈希、证据重放、授权、关系确认、审核主体缺一不可）**")
+    from nucleic.evidence_gate import evaluate_evidence_gate
+    gate = evaluate_evidence_gate(store, "compound_revision", rec["revision_id"])
+    st.json({"通过": gate["ok"], "检查": {k: v for k, v in gate["checks"].items() if k != "source_results"},
+             "失败项": gate["failures"]})
+    rv = st.text_input("审核主体（记录到 review_event）", value="owner", key="n_formal_reviewer")
+    if st.button("审核通过并发布冻结（需通过全部准入检查）", key="n_formal_release"):
+        try:
+            if rec["status"] != "approved":
+                store.review(entity_type="compound_revision", entity_id=rec["revision_id"],
+                             reviewer=rv, decision="approve", reason="人工逐项核对原文证据后通过")
+            tag = f"release_{rec['revision_id']}_{int(time.time())}"
+            rel_id = store.create_release(release_tag=tag, approved_by=rv, basis="evidence_gate_passed",
+                                          entity_ids=[("compound_revision", rec["revision_id"])])
+            st.success(f"已冻结发布 {tag}（release #{rel_id}），可据此导出正式 CMsiRNAdb 数据")
+        except Exception as exc:
+            st.error(f"正式发布被拒绝：{exc}")
+    st.divider()
     st.markdown("**批量审核（明确范围与条件，不绕过阻塞性 QC）**")
     bc1, bc2 = st.columns(2)
     batch_scope = bc1.selectbox("范围", ["仅 A_clean 且证据完整", "仅无 blocker 的待审记录"], key="n_batch_scope")
@@ -481,7 +514,7 @@ def render_review_workbench() -> None:
         for c in candidates:
             try:
                 store.review(entity_type="compound_revision", entity_id=c["id"],
-                             reviewer=st.session_state.get("n_reviewer", "owner"),
+                             reviewer=st.session_state.get("n_formal_reviewer", "owner"),
                              decision="approve", reason="批量审核：明确范围内且通过阻塞性 QC")
                 done += 1
             except ValueError:

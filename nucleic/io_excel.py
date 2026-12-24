@@ -31,12 +31,13 @@ CMSIRNADB_COLUMNS = [
 # Helix 通用科研模板（与内部模型分离）
 HELIX_GENERIC_COLUMNS = [
     "record_id", "patent_publication", "patent_family", "compound_id", "seq_id_no",
-    "strand_role", "raw_sequence", "normalized_sequence", "raw_mod_notation",
+    "strand_role",     "raw_sequence", "normalized_sequence", "raw_mod_notation",
     "effective_mod_notation", "modification_summary", "target_gene", "transcript_accession",
-    "cell_line", "concentration_raw", "time_raw", "assay_method", "metric_type",
-    "raw_value", "raw_unit", "effective_raw_value", "effective_raw_unit", "numeric_value",
-    "revision_no", "qc_grade", "review_status", "evidence_key", "physical_page",
-    "source_version_sha256",
+    "experiment_id", "measurement_id", "cell_line", "concentration_raw", "time_raw",
+    "assay_method", "metric_type", "raw_value", "raw_unit", "effective_raw_value",
+    "effective_raw_unit", "numeric_value", "revision_no", "qc_grade", "review_status",
+    "reviewer", "evidence_key", "measurement_evidence_key", "physical_page",
+    "source_version_sha256", "export_grain",
 ]
 
 # 常见课题组 Excel 列名 → Helix 内部字段
@@ -75,13 +76,39 @@ def to_cm_sirnadb_row(rec: dict[str, Any]) -> dict[str, str]:
                 return str(v).strip()
         return ""
 
-    anti = pick("Antisense_seqence", "antisense_sequence",
-                "normalized_sequence", "raw_sequence") if (
-        rec.get("strand_role") in (None, "", "antisense", "unknown")) else pick(
-        "Antisense_seqence", "antisense_sequence", "normalized_sequence")
-    sense = pick("Sense_seqence", "sense_sequence")
-    anti_mod = pick("Modifications_AntiSense_strand", "effective_mod_notation",
-                    "antisense_mod_notation", "raw_mod_notation")
+    role = str(rec.get("strand_role") or "").strip().lower()
+    explicit_anti = any(str(rec.get(k) or "").strip() for k in
+                        ("Antisense_seqence", "antisense_sequence", "Modifications_AntiSense_strand",
+                         "antisense_mod_notation"))
+    explicit_sense = any(str(rec.get(k) or "").strip() for k in
+                         ("Sense_seqence", "sense_sequence", "Modifications_sense_strand",
+                          "sense_mod_notation"))
+    # 严格按链类型及方向归位：未知链类型不得猜测为反义链，sense 绝不写入 Antisense_seqence。
+    # 若输入已带官方成对列（按列名明确归属），直接按列名原样保留，不使用通用序列列回退。
+    if role in ("antisense", "sense"):
+        is_anti = role == "antisense"
+        is_sense = role == "sense"
+        # 本链可由通用序列/修饰列填充；对侧链只接受显式命名的对侧字段（来自已核实配对），
+        # 绝不从通用列或相反角色推断，避免 sense 落入 Antisense_seqence。
+        anti = (pick("Antisense_seqence", "antisense_sequence",
+                     "normalized_sequence", "raw_sequence") if is_anti
+                else pick("Antisense_seqence", "antisense_sequence"))
+        sense = (pick("Sense_seqence", "sense_sequence",
+                      "normalized_sequence", "raw_sequence") if is_sense
+                 else pick("Sense_seqence", "sense_sequence"))
+        anti_mod = (pick("Modifications_AntiSense_strand", "antisense_mod_notation",
+                         "effective_mod_notation", "raw_mod_notation") if is_anti
+                    else pick("Modifications_AntiSense_strand", "antisense_mod_notation"))
+        sense_mod = (pick("Modifications_sense_strand", "sense_mod_notation",
+                          "effective_mod_notation", "raw_mod_notation") if is_sense
+                     else pick("Modifications_sense_strand", "sense_mod_notation"))
+    elif explicit_anti or explicit_sense:
+        anti = pick("Antisense_seqence", "antisense_sequence")
+        sense = pick("Sense_seqence", "sense_sequence")
+        anti_mod = pick("Modifications_AntiSense_strand", "antisense_mod_notation")
+        sense_mod = pick("Modifications_sense_strand", "sense_mod_notation")
+    else:
+        anti = sense = anti_mod = sense_mod = ""
     metric = pick("metric_type")
     raw_value = pick("effective_raw_value", "Inhibition", "raw_value")
     if metric and metric != "silencing_percent":
@@ -105,7 +132,7 @@ def to_cm_sirnadb_row(rec: dict[str, Any]) -> dict[str, str]:
         "position_Antisense_strand": pick("position_Antisense_strand"),
         "Sense_seqence": sense,
         "length_sense_strand": str(float(len(sense))) if sense else "",
-        "Modifications_sense_strand": pick("Modifications_sense_strand", "sense_mod_notation"),
+        "Modifications_sense_strand": sense_mod,
         "Modification_Types_Sense_strand": pick("Modification_Types_Sense_strand"),
         "Modification_locations_Sense_strand": pick("Modification_locations_Sense_strand"),
         "position_Sense_strand": pick("position_Sense_strand"),
@@ -121,48 +148,80 @@ def to_cm_sirnadb_row(rec: dict[str, Any]) -> dict[str, str]:
     }
 
 
-def build_cm_sirnadb_rows(store) -> list[dict[str, str]]:
-    """从结构化库组装成对双链的 CMsiRNAdb 风格行（仅已审核且抑制率语义明确的数据）。"""
+def build_cm_sirnadb_rows(store, *, kind: str = "approved") -> list[dict[str, str]]:
+    """组装 CMsiRNAdb 风格正式行。
+
+    粒度：一条反义链 × 一条有效测量（保留同一化合物的全部浓度/细胞/时间/方法/重复读数）。
+    双链配对仅在存在已确认的 duplex_pair 关系（含证据）时填充 Sense_seqence；
+    未知链类型与无证据配对绝不猜测。正式导出只接纳通过证据闸门的修订。
+    """
     from nucleic.db import connect
+    from nucleic.evidence_gate import gate_revisions_for_export
+    allowed_revs, _ = gate_revisions_for_export(store, kind)
+    if not allowed_revs:
+        return []
     with connect(store.path) as conn:
-        pairs = conn.execute("""
+        # 已确认的双链配对（必须有证据关联，且不跨修订）
+        confirmed_pairs = {
+            int(r["from_id"]): int(r["to_id"])
+            for r in conn.execute("""
+                SELECT r.from_id, r.to_id FROM relation r
+                JOIN strand sa ON sa.id=r.from_id AND sa.role='antisense'
+                JOIN strand ss ON ss.id=r.to_id AND ss.role='sense'
+                WHERE r.relation_type='duplex_pair' AND r.status IN ('confirmed','approved')
+                  AND r.evidence_id IS NOT NULL
+                  AND sa.compound_revision_id=ss.compound_revision_id
+            """)}
+        rows = conn.execute("""
             SELECT cr.id AS rev_id, c.source_compound_id, p.publication_number, p.title,
-                   COALESCE(NULLIF(sa.normalized_sequence,''), sa.raw_sequence) AS anti_seq,
-                   COALESCE(NULLIF(sa.effective_mod_notation,''), sa.raw_mod_notation) AS anti_mod,
-                   COALESCE(NULLIF(ss.normalized_sequence,''), ss.raw_sequence) AS sense_seq,
-                   COALESCE(NULLIF(ss.effective_mod_notation,''), ss.raw_mod_notation) AS sense_mod,
+                   s.id AS strand_id, s.role,
+                   COALESCE(NULLIF(s.normalized_sequence,''), s.raw_sequence) AS seq,
+                   COALESCE(NULLIF(s.effective_mod_notation,''), s.raw_mod_notation) AS mod,
                    cr.status, g.symbol AS target_gene, t.accession AS transcript_accession,
-                   e.cell_line_raw, e.concentration_raw, e.time_raw,
+                   e.id AS experiment_id, e.cell_line_raw, e.concentration_raw, e.time_raw,
+                   e.assay_method_raw,
+                   m.id AS measurement_id,
                    COALESCE(NULLIF(m.effective_raw_value,''), m.raw_value) AS raw_value,
                    COALESCE(NULLIF(m.effective_raw_unit,''), m.raw_unit) AS raw_unit,
                    m.metric_type, m.sd
-                   , ROW_NUMBER() OVER (PARTITION BY e.id ORDER BY m.id) AS rn
             FROM compound_revision cr
             JOIN compound c ON c.id = cr.compound_id
             LEFT JOIN patent_publication p ON p.id = c.publication_id
-            JOIN strand sa ON sa.compound_revision_id = cr.id AND sa.role='antisense'
-            LEFT JOIN strand ss ON ss.compound_revision_id = cr.id AND ss.role='sense'
+            JOIN strand s ON s.compound_revision_id = cr.id
             LEFT JOIN experiment e ON e.compound_revision_id = cr.id
             LEFT JOIN gene g ON g.id = e.gene_id
             LEFT JOIN transcript t ON t.id = e.transcript_id
             LEFT JOIN measurement m ON m.experiment_id = e.id AND m.metric_type='silencing_percent'
-            WHERE cr.status IN ('approved','published')
-              AND cr.revision_no = (SELECT MAX(cr2.revision_no) FROM compound_revision cr2
+            WHERE cr.revision_no = (SELECT MAX(cr2.revision_no) FROM compound_revision cr2
                                     WHERE cr2.compound_id = cr.compound_id)
-            ORDER BY cr.id, e.id, m.id
+            ORDER BY cr.id, s.id, e.id, m.id
         """).fetchall()
+        sense_by_id = {
+            int(r["id"]): (r["seq"], r["mod"])
+            for r in conn.execute("SELECT id, COALESCE(NULLIF(normalized_sequence,''), raw_sequence) AS seq, "
+                                  "COALESCE(NULLIF(effective_mod_notation,''), raw_mod_notation) AS mod "
+                                  "FROM strand WHERE role='sense'")
+        }
     out: list[dict[str, str]] = []
-    for r in pairs:
-        rec = {k: v for k, v in dict(r).items() if k != "rn"}
+    for r in rows:
+        rec = dict(r)
+        if int(rec["rev_id"]) not in allowed_revs:
+            continue
+        role = str(rec["role"] or "").strip().lower()
+        if role != "antisense":
+            continue  # sense/unknown 不猜测为反义链；sense 只作为已核实配对的一部分
+        sense_id = confirmed_pairs.get(int(rec["strand_id"]))
+        sense_seq, sense_mod = sense_by_id.get(sense_id, ("", "")) if sense_id else ("", "")
         out.append(to_cm_sirnadb_row({
             "ID": f"{rec['publication_number'] or 'UNKNOWN'}-{rec['source_compound_id'] or rec['rev_id']}",
             "patent_ID": rec["publication_number"] or "",
             "Title": rec["title"] or "",
             "The_name_of_double_helix": rec["source_compound_id"] or "",
-            "Antisense_seqence": rec["anti_seq"] or "",
-            "Sense_seqence": rec["sense_seq"] or "",
-            "Modifications_AntiSense_strand": rec["anti_mod"] or "",
-            "Modifications_sense_strand": rec["sense_mod"] or "",
+            "strand_role": "antisense",
+            "Antisense_seqence": rec["seq"] or "",
+            "Sense_seqence": sense_seq,
+            "Modifications_AntiSense_strand": rec["mod"] or "",
+            "Modifications_sense_strand": sense_mod,
             "Target_Gene": rec["target_gene"] or "",
             "Accession_number": rec["transcript_accession"] or "",
             "Cell_Type": rec["cell_line_raw"] or "",
@@ -246,7 +305,8 @@ def _export_rows(store, kind: str) -> list[dict[str, Any]]:
             ORDER BY s.id
         """)]
         measurements = [dict(r) for r in conn.execute("""
-            SELECT m.*, e.compound_revision_id, e.cell_line_raw, e.concentration_raw, e.time_raw,
+            SELECT m.*, e.compound_revision_id, e.id AS experiment_id,
+                   e.cell_line_raw, e.concentration_raw, e.time_raw,
                    e.assay_method_raw, g.symbol AS target_gene
             FROM measurement m
             JOIN experiment e ON e.id = m.experiment_id
@@ -256,74 +316,96 @@ def _export_rows(store, kind: str) -> list[dict[str, Any]]:
                                     WHERE cr2.compound_id = cr.compound_id)
             ORDER BY m.id
         """)]
+        meas_evidence = {r["entity_id"]: r["evidence_key"] for r in conn.execute("""
+            SELECT oe.entity_id, e.evidence_key FROM observation_evidence oe
+            JOIN evidence e ON e.id = oe.evidence_id
+            WHERE oe.entity_type='measurement' ORDER BY oe.id""")}
         qc_open = [dict(r) for r in conn.execute("SELECT * FROM qc_issue WHERE status='open'")]
         review = [dict(r) for r in conn.execute("SELECT * FROM review_event ORDER BY id")]
         evidence = [dict(r) for r in conn.execute("SELECT * FROM evidence ORDER BY id")]
         releases = [dict(r) for r in conn.execute("SELECT * FROM release ORDER BY id")]
+    from nucleic.evidence_gate import gate_revisions_for_export
+    allowed_revs, _ = gate_revisions_for_export(store, kind)
     rows: list[dict[str, Any]] = []
     if kind in ("raw", "normalized", "approved", "training", "exceptions"):
-        status_filter = {
-            "raw": None, "normalized": None, "approved": "approved",
-            "training": "approved", "exceptions": None,
-        }[kind]
-        rev_by_id = {r["compound_revision_id"]: r for r in measurements}
+        # 导出粒度：一条链 × 一条实际测量；同一化合物的全部有效读数逐条保留，不覆盖、不跨条件合并
+        meas_by_rev: dict[int, list[dict[str, Any]]] = {}
+        for m in measurements:
+            meas_by_rev.setdefault(int(m["compound_revision_id"]), []).append(m)
+        approved_reviewers = {
+            int(r["entity_id"]): str(r["reviewer"])
+            for r in review if r.get("decision") == "approve" and r.get("reviewer")
+        }
         for s in strands:
             status = s["revision_status"]
-            if kind in ("approved", "training") and status not in ("approved", "published"):
+            rev_id = int(s["compound_revision_id"])
+            if kind in ("approved", "training") and (status not in ("approved", "published")
+                                                     or rev_id not in allowed_revs):
                 continue
-            meas = rev_by_id.get(s["compound_revision_id"])
+            all_meas = meas_by_rev.get(rev_id) or []
+            meas_list = all_meas if kind in ("raw", "normalized", "approved", "training", "exceptions") else []
+            if not meas_list:
+                meas_list = [None]
             has_blocker = any(q["entity_type"] == "strand" and q["entity_id"] == s["id"]
                               and q["severity"] == "blocker" for q in qc_open)
             if kind == "exceptions" and not (has_blocker or status in ("pending_review", "conflict", "rejected")):
                 continue
             eff_mod = s.get("effective_mod_notation") or s.get("raw_mod_notation") or ""
-            eff_mval = (meas or {}).get("effective_raw_value") or (meas or {}).get("raw_value") or ""
-            eff_munit = (meas or {}).get("effective_raw_unit") or (meas or {}).get("raw_unit") or ""
-            rows.append({
-                "record_id": f"strand:{s['id']}",
-                "patent_publication": s["publication_number"] or "",
-                "patent_family": s["family_id"] or "",
-                "compound_id": s["source_compound_id"] or "",
-                "seq_id_no": s["seq_id_no"] or "",
-                "strand_role": s["role"] or "unknown",
-                "raw_sequence": s["raw_sequence"],
-                "normalized_sequence": s["normalized_sequence"] or "",
-                "raw_mod_notation": s["raw_mod_notation"] or "",
-                "effective_mod_notation": eff_mod,
-                "modification_summary": "",
-                "target_gene": (meas or {}).get("target_gene") or "",
-                "transcript_accession": "",
-                "cell_line": (meas or {}).get("cell_line_raw") or "",
-                "concentration_raw": (meas or {}).get("concentration_raw") or "",
-                "time_raw": (meas or {}).get("time_raw") or "",
-                "assay_method": (meas or {}).get("assay_method_raw") or "",
-                "metric_type": (meas or {}).get("metric_type") or "",
-                "raw_value": (meas or {}).get("raw_value") or "",
-                "raw_unit": (meas or {}).get("raw_unit") or "",
-                "effective_raw_value": eff_mval,
-                "effective_raw_unit": eff_munit,
-                "numeric_value": (meas or {}).get("numeric_value") if meas else "",
-                "revision_no": s.get("revision_no") or 1,
-                "qc_grade": s["qc_grade"] or "",
-                "review_status": status,
-                "evidence_key": s.get("strand_evidence_key") or "",
-                "physical_page": s.get("strand_physical_page") or "",
-                "source_version_sha256": "",
-            })
+            for meas in meas_list:
+                eff_mval = (meas or {}).get("effective_raw_value") or (meas or {}).get("raw_value") or ""
+                eff_munit = (meas or {}).get("effective_raw_unit") or (meas or {}).get("raw_unit") or ""
+                rows.append({
+                    "record_id": f"strand:{s['id']}" + (f":measurement:{meas['id']}" if meas else ""),
+                    "patent_publication": s["publication_number"] or "",
+                    "patent_family": s["family_id"] or "",
+                    "compound_id": s["source_compound_id"] or "",
+                    "seq_id_no": s["seq_id_no"] or "",
+                    "strand_role": s["role"] or "unknown",
+                    "raw_sequence": s["raw_sequence"],
+                    "normalized_sequence": s["normalized_sequence"] or "",
+                    "raw_mod_notation": s["raw_mod_notation"] or "",
+                    "effective_mod_notation": eff_mod,
+                    "modification_summary": "",
+                    "target_gene": (meas or {}).get("target_gene") or "",
+                    "transcript_accession": "",
+                    "experiment_id": (meas or {}).get("experiment_id") or "",
+                    "measurement_id": (meas or {}).get("id") or "",
+                    "cell_line": (meas or {}).get("cell_line_raw") or "",
+                    "concentration_raw": (meas or {}).get("concentration_raw") or "",
+                    "time_raw": (meas or {}).get("time_raw") or "",
+                    "assay_method": (meas or {}).get("assay_method_raw") or "",
+                    "metric_type": (meas or {}).get("metric_type") or "",
+                    "raw_value": (meas or {}).get("raw_value") or "",
+                    "raw_unit": (meas or {}).get("raw_unit") or "",
+                    "effective_raw_value": eff_mval,
+                    "effective_raw_unit": eff_munit,
+                    "numeric_value": (meas or {}).get("numeric_value") if meas else "",
+                    "revision_no": s.get("revision_no") or 1,
+                    "qc_grade": s["qc_grade"] or "",
+                    "review_status": status,
+                    "reviewer": approved_reviewers.get(rev_id, "") if kind in ("approved", "training") else "",
+                    "evidence_key": s.get("strand_evidence_key") or "",
+                    "measurement_evidence_key": meas_evidence.get((meas or {}).get("id"), "") if meas else "",
+                    "physical_page": s.get("strand_physical_page") or "",
+                    "source_version_sha256": "",
+                    "export_grain": "strand_x_measurement" if meas else "strand_only",
+                })
         if kind == "training":
             from nucleic.qc import training_admission
+            # 训练准入不再使用虚构的实验方法或证据占位值：必须逐字段真实存在
             rows = [r for r in rows if training_admission({
                 **r,
                 "raw_value": r["effective_raw_value"],
                 "mod_annotations": bool(r["effective_mod_notation"]),
-                "assay_definition": r["assay_method"],
+                "assay_definition": r["assay_method"],  # 空值不补造
                 "review_status": "approved" if r["review_status"] in ("approved", "published") else r["review_status"],
-                "evidence_id": r["evidence_key"],
+                "evidence_id": r["evidence_key"],       # 空值不补造
                 "qc_grade": r["qc_grade"],
                 "numeric_value": r["numeric_value"] if r["numeric_value"] is not None else None,
                 "concentration_raw": r["concentration_raw"], "time_raw": r["time_raw"],
                 "cell_line_raw": r["cell_line"], "target_gene": r["target_gene"],
                 "normalized_sequence": r["normalized_sequence"],
+                "reviewer": r["reviewer"],
             })["admitted"]]
     elif kind == "evidence":
         for e in evidence:
@@ -376,7 +458,8 @@ def export_from_store(store, *, kind: str, out_path: str | Path,
                       format_name: str = "helix_generic", filters: dict[str, Any] | None = None) -> dict[str, Any]:
     """六类导出统一入口，同时登记 export_run。"""
     from nucleic.db import connect, insert_row
-    rows = _export_rows(store, kind)
+    # CMsiRNAdb 官方格式必须按已核实双链配对组装，不经通用逐链行直接映射，避免 sense/antisense 错配与重复计数
+    rows = build_cm_sirnadb_rows(store, kind=kind) if format_name == "cm_sirnadb_tsv" else _export_rows(store, kind)
     info = export_rows(rows, format_name=format_name, out_path=out_path, filters=filters)
     with connect(store.path) as conn:
         insert_row(conn, "export_run", {

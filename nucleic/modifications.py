@@ -217,15 +217,25 @@ _SQ_PREFIX_RE = re.compile(r"\[[^\]\n]{1,40}\]")
 _TOKEN_CHARS = set("AUGCTI")
 # 官方 TSV 序列列末尾偶联字面注解（如 "(INVAB)"），属于结构标注而非核苷酸字母
 _TERMINAL_PAREN_ANNOT_RE = re.compile(r"\((?:INVAB|INVD[ACGTU]?|INVABASE)\)$", re.IGNORECASE)
+# 无碱基残基在 Helix 内部使用独立占位符 X，绝不与普通腺苷 A 混淆
+ABASIC_BASE_SYMBOL = "X"
 
 
-def normalize_official_sequence(seq: str) -> str:
-    """规范化官方 TSV 序列列以便与解析出的碱基串比较。
+def normalize_official_sequence(seq: str, *, notation: str | None = None) -> str:
+    """仅按官方字段有明确依据的规则规范化官方 TSV 序列列。
 
-    仅去除序列列末尾字面追加的结构注解（如 3' 端 (INVAB)），不改变任何碱基字母。
+    - 去除末尾字面结构注解（如 "(INVAB)" / 末尾 "AB" 且记法含 invAb）；
+    - 当修饰记法明确含 Ab（无碱基残基）时，把序列列字面占位 "AB" 映射为单个独立符号 X；
+    - 不做任何 T/U 互换或末端 TT/UU 等价处理：末端碱基与糖环差异是真实化学差异。
     """
     s = "".join(seq.split()).upper()
-    return _TERMINAL_PAREN_ANNOT_RE.sub("", s)
+    s = _TERMINAL_PAREN_ANNOT_RE.sub("", s)
+    if notation:
+        if _INVAB_RE.search(notation):
+            s = re.sub(r"AB$", "", s)
+        if re.search(r"Ab(?:s|[+*])?", notation):
+            s = s.replace("AB", ABASIC_BASE_SYMBOL)
+    return s
 
 
 def _scan_notation(notation: str) -> Iterator[dict[str, Any]]:
@@ -280,13 +290,12 @@ def _scan_notation(notation: str) -> Iterator[dict[str, Any]]:
                    "base": base, "plain": base, "position": pos, "code": "UNA_" + base}
             i = m.end()
             continue
-        # 5) 无碱基 Ab（无碱基残基无碱基字母；官方序列列在该位以单字符 A 占位，
-        #    因此还原结果也以单字符 A 占位，避免两字符 AB 造成后续位点整体错位）
+        # 5) 无碱基 Ab：内部语义上以独立占位符 X 表示，严禁与普通 A 碱基混同
         if notation.startswith("Ab", i):
             m = _AB_TOKEN_RE.match(notation, i)
             pos += 1
             yield {"kind": "abasic", "raw": m.group(0), "start": i, "end": m.end(),
-                   "base": None, "plain": "A", "position": pos, "code": "ABASIC"}
+                   "base": None, "plain": ABASIC_BASE_SYMBOL, "position": pos, "code": "ABASIC"}
             i = m.end()
             continue
         # 6) 括号结构：先整体取出（含未闭合到行尾），再分类
