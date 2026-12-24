@@ -136,4 +136,14 @@
 - [x] 科研完整性评测：新增 `nucleic/integrity_eval.py` 9 项独立指标与五类归因（另列语义等价格式变体）；原文提供但遗漏从 **56 格降至 0**，完整科研记录匹配率 **0/7 → 7/7**，9 项核心指标（语义口径）全部 **1.0**；修复留出评测 `base_error_rate_all_candidates: 0.0` 为“不可估计”并说明原因，留出召回 0%、实验覆盖 0% 保持不变。
 - [x] 交付人工核对 Excel：`../output/Helix_B++专项整改验收工作簿_CN107365771B.xlsx`（含 4 个必需工作表 + 指标说明表，所有非空序列/修饰单元格 `data_type='s'` 且 `number_format='@'`）。详见[专项整改报告](BPP_ACCEPTANCE_REMEDIATION_REPORT.md)。
 - [x] 测试与基线：新增 18 项专项测试；全量 **305/305** 通过（0 跳过）；历史 RAG 离线 **46/50**；付费 API 0 元、未改云端、未进里程碑 C。旧 B++ 报告中“7/7 逐字段一致”已加勘误撤回。
-- [ ] 负责人再次独立验收（在 Excel“人工审核记录”表或网页审核台填写独立人工核对结论；确认 4 个原文未提供外部字段是否留空；独立人工金标准当前仍为 0 条）。
+- [ ] 负责人再次独立验收（在 Excel“人工审核记录”表或网页审核台填写独立人工核对结论；确认 4 个原文未提供外部字段是否留空；独立人工金标准当前仍为 0 条）。（注：该轮验收给出 CONDITIONAL PASS 并发现下述两个 P0 与一个 P1，转入 v0.7.2 专项整改。）
+
+## v0.7.2 科研数据可靠性专项整改（2026-12-24，针对 `v0.7.1` CONDITIONAL PASS 复核）
+
+- [x] P0-1 封堵错误实验关联审核发布漏洞：组装前核验化合物/正反义链/实验/测量的化合物归属与同专利来源（兼容同一双链分属不同源修订的真实结构）、`role_raw.original_compound_name` 二次校验与旁路函数守卫；新增 `nucleic/association_guard.py` 表格列单元格证据核验（列头化合物匹配、列值一致、1 基 source_location 与 0 基 table_col 一致性，同数值他列亦拒）；证据闸门 strict 模式要求具体 `field_path` 与内容支撑、有效值修订须 `revision_history` 溯源、confirmed 核心关系与端点归属检查；`review(approve)`、`create_release`、正式导出与训练导出共用同一闸门，强制非空审核人，伪造 `approved` 状态与伪造 `review_event` 后导出仍为 0 行。
+- [x] P0-1 九类对抗测试与真实库前后对照：新增测试覆盖 D1 双链+D2 实验、他专利实验、链归属不一致、错行/错列（含同数值他列陷阱）证据、无关可重放证据替换与抹除 `field_path`、缺必需关系/跨修订端点、跨专利同名化合物、合法跨修订多实验保留与干净 D1–D7 正常导出。真实提取库独立临时副本同脚本实测：v0.7.1 公开 API 与 SQL 绕过均导出 `D1=90` 且跨专利链组装成功，v0.7.2 五组攻击全部拦截而干净 7/7 正常审核发布导出（抑制率 88/90/90/89/87/91/62）。
+- [x] P0-2 完整性评测修复：22 个原文来源必需字段正反义对称+跨字段内在一致性（长度/纯碱基/修饰汇总/3_5 一致性）+ 确定性 Kuhn 一对一最大匹配（行乱序不变、多实验不覆盖）+ `full_scientific_record_match_rate`(M/n_r)、`record_precision`(M/n_h)、`record_recall`、`record_f1`(2M/(n_h+n_r)) 与集合级 `M==n_r==n_h`；分别统计重复、额外错误、缺失与多候选歧义；无有效分母返回“不可估计”字符串（区分真零匹配 `0.0`）；4 个原文未提供外部字段单列归因；未知修饰 token 与异类型修饰不误判等价；修复 `_row_key` 解包顺序 bug 使证据位置正常回填。真实 D1–D7 导出 22/22 必需字段篡改全部使 m9 从 1.0 降至 6/7，多余 1 条错误记录使 P=7/8、F1=14/15 且集合级 False。
+- [x] P1 方向可靠性策略 `dir-rel-2026-12-24-v1`：`GalNAc-mAmG` 等 `reliable=False` 记法的 `Modifications_AntiSense_strand_3_5` 派生列留空、原文保留；`DIRECTION_CONVERSION_UNRELIABLE` 等 QC 在提取持久化、组装行构建与导出时幂等入库；训练导出排除不可靠/含未解析 token 链而 raw 保留原文；`.export_report.json` 落盘并在网页导出区与审核台展示告警（明示解除 QC 不会生成 3_5 值）。覆盖普通、2′-O-Me、骨架 PS、末端、无碱基、未知、复杂偶联与双重反转一致性测试。
+- [x] 多实验保留与回溯：`build_compound_duplex_revision` 支持多实验默认保留及 `experiment_ids`/`exclude_experiment_ids`，三类排除原因与 `experiment_retention_report`、`source_lineage`（含 `caller_source_mappings`）写入 `revision_history`，不删改旧修订行；`revise_revision` 有效值变更同步写子实体锚点 `revision_history`。
+- [x] 测试、回归与交付物：新增 `tests/test_v072_reliability_remediation.py` 27 项全过；全量 **332/332**（0 失败/错误/跳过，耗时 102.125s）；历史 RAG **46/50**；新审核发布库 `integrity_check=ok`（模拟审核非独立人工金标准）；新版五表文本格式 `.xlsx` 工作簿 `../output/Helix_v0.7.2科研数据可靠性专项验收工作簿_CN107365771B.xlsx`（42 行人工空白、301 非空格 `@` 读回一致、Sheet 5 前后数值齐全）与 `../output/v072/` 下 TSV、报告 JSON、篡改矩阵齐备；原 B++ 交付物未改动。详见 [v0.7.2 专项验收报告](V072_RELIABILITY_REMEDIATION_REPORT.md)。
+- [ ] 负责人独立验收 v0.7.2：复跑 27 项对抗与 332 项全量测试、在 Excel“人工审核记录”表或网页审核台独立填写核对结论（独立人工金标准当前仍为 0 条），确认实验条件文本证据粒度、4 个外部字段与 3 类格式差异处理；批准前不进里程碑 C、不改云端生产环境。
