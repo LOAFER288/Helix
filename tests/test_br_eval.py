@@ -12,7 +12,7 @@ class TestBrEval(unittest.TestCase):
         self.assertEqual(safe_div(1, 0), UNESTIMABLE)
         self.assertEqual(prf(0, 0, 0)["f1"], UNESTIMABLE)
         self.assertAlmostEqual(prf(2, 1, 1)["precision"], 2 / 3, places=6)
-        self.assertEqual(prf(2, 1, 1)["f1"], 0.5)
+        self.assertAlmostEqual(prf(2, 1, 1)["f1"], 2 / 3, places=6)
 
     def test_sequence_cer_explicit_denominator(self):
         r = sequence_cer("AGCAA", "AGCXA")
