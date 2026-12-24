@@ -118,6 +118,11 @@ def to_cm_sirnadb_row(rec: dict[str, Any]) -> dict[str, str]:
     elif metric == "" and rec.get("raw_metric_name") and not re.search(
             r"(?i)(inhibition|silencing|knockdown|抑制率|沉默效率)", str(rec["raw_metric_name"])):
         raw_value = ""
+    # 官方样例逐行核对：该列是反义链修饰记法的 3'→5' 反向书写，不是互补链；
+    # 仅当单元级方向转换可靠时才填充；不可靠时衍生列留空，绝不回退把原文塞入 3'→5' 字段
+    dir_rev = reverse_notation_direction(anti_mod or anti) if (anti_mod or anti) else {
+        "notation": "", "reliable": True}
+    anti_3_5_safe = dir_rev["notation"] if dir_rev["reliable"] else ""
     return {
         "ID": pick("ID", "record_id", "compound_id"),
         "patent_ID": pick("patent_ID", "patent_publication"),
@@ -144,24 +149,28 @@ def to_cm_sirnadb_row(rec: dict[str, Any]) -> dict[str, str]:
         "Concentration": pick("Concentration", "concentration_raw"),
         "Time_of_administration": pick("Time_of_administration", "time_raw"),
         "Title": pick("Title"),
-        # 官方样例逐行核对：该列是反义链修饰记法的 3'→5' 反向书写，不是互补链；
-        # 必须按核苷酸/化学结构单元反转（mAmG -> mGmA），未知修饰保留原文，绝不字符级 [::-1]
-        "Modifications_AntiSense_strand_3_5": pick("Modifications_AntiSense_strand_3_5")
-        or reverse_notation_direction(anti_mod or anti)["notation"],
+        "Modifications_AntiSense_strand_3_5": anti_3_5_safe,
     }
 
 
 def build_cm_sirnadb_rows(store, *, kind: str = "approved",
-                          audit_warnings: list[dict[str, Any]] | None = None) -> list[dict[str, str]]:
+                          audit_warnings: list[dict[str, Any]] | None = None,
+                          diagnostics: dict[str, Any] | None = None) -> list[dict[str, str]]:
     """组装 CMsiRNAdb 风格正式行。
 
     粒度：一条反义链 × 一条有效测量（保留同一化合物的全部浓度/细胞/时间/方法/重复读数）。
     双链配对仅在存在已确认的 duplex_pair 关系（含证据）时填充 Sense_seqence；
     未知链类型与无证据配对绝不猜测。正式导出只接纳通过证据闸门的修订。
+    方向转换不可靠时 3'→5' 派生列留空、原文列保留原样、持久化 QC 并输出告警。
     """
+    from nucleic.association_guard import (DIRECTION_RELIABILITY_POLICY,
+                                           sync_direction_reliability_qc)
     from nucleic.db import connect
     from nucleic.evidence_gate import gate_revisions_for_export
-    allowed_revs, _ = gate_revisions_for_export(store, kind)
+    allowed_revs, gate_report = gate_revisions_for_export(store, kind)
+    if diagnostics is not None:
+        diagnostics["gate_report"] = gate_report
+        diagnostics["direction_reliability_policy"] = DIRECTION_RELIABILITY_POLICY
     if not allowed_revs:
         return []
     with connect(store.path) as conn:
@@ -219,25 +228,29 @@ def build_cm_sirnadb_rows(store, *, kind: str = "approved",
         anti_mod_eff = rec["mod"] or rec["seq"] or ""
         sa_sum = summarize_cm_sirnadb_modifications(anti_mod_eff, rec["seq"] or "")
         ss_sum = summarize_cm_sirnadb_modifications(sense_mod, sense_seq) if (sense_mod or sense_seq) else {
-            "types": "", "locations": "", "positions": "", "has_unknown": "False"}
-        dir_rev = reverse_notation_direction(anti_mod_eff)
-        anti_3_5 = dir_rev["notation"]
+            "types": "", "locations": "", "positions": "", "has_unknown": False}
+        # 幂等持久化方向转换/未解析修饰 QC（可在 qc_issue 表直接查询），并返回导出告警
+        with connect(store.path) as qc_conn:
+            dir_sync = sync_direction_reliability_qc(
+                qc_conn, entity_type="strand", entity_id=int(rec["strand_id"]),
+                mod_notation=anti_mod_eff, plain_seq=rec["seq"] or "")
+        dir_rev = dir_sync["reverse_result"]
+        anti_3_5 = dir_rev["notation"] if dir_rev["reliable"] else ""
         if audit_warnings is not None:
-            if not dir_rev["reliable"]:
+            for w in dir_sync["warnings"]:
                 audit_warnings.append({
-                    "rev_id": int(rec["rev_id"]), "compound_id": rec["source_compound_id"],
-                    "field": "Modifications_AntiSense_strand_3_5",
-                    "warning_type": "direction_conversion_unreliable",
-                    "reason": dir_rev["reason"], "original_preserved": True,
-                    "action": "保留原始记法，需进入人工审核队列确认"})
-            for scope_name, summary_obj in (("antisense", sa_sum), ("sense", ss_sum)):
-                if str(summary_obj.get("has_unknown")) == "True":
-                    audit_warnings.append({
-                        "rev_id": int(rec["rev_id"]), "compound_id": rec["source_compound_id"],
-                        "field": f"modifications_{scope_name}",
-                        "warning_type": "unparsed_modification_preserved",
-                        "reason": f"{scope_name} 修饰记法含未识别 token", "original_preserved": True,
-                        "action": "保留原始字符串并进入人工审核队列"})
+                    **w, "rev_id": int(rec["rev_id"]), "strand_id": int(rec["strand_id"]),
+                    "compound_id": rec["source_compound_id"]})
+            if str(ss_sum.get("has_unknown")) == "True":
+                audit_warnings.append({
+                    "rev_id": int(rec["rev_id"]), "strand_id": int(rec["strand_id"]),
+                    "compound_id": rec["source_compound_id"],
+                    "field": "Modifications_sense_strand",
+                    "warning_type": "unparsed_modification_preserved",
+                    "reason": "sense 修饰记法含未识别 token，原文保留，训练准入排除",
+                    "original_preserved": True,
+                    "policy_version": dir_sync["policy_version"],
+                    "action": "保留原始字符串并进入人工审核队列"})
         out.append(to_cm_sirnadb_row({
             "ID": f"{rec['publication_number'] or 'UNKNOWN'}-{rec['source_compound_id'] or rec['rev_id']}",
             "patent_ID": rec["publication_number"] or "",
@@ -357,9 +370,29 @@ def _export_rows(store, kind: str) -> list[dict[str, Any]]:
         review = [dict(r) for r in conn.execute("SELECT * FROM review_event ORDER BY id")]
         evidence = [dict(r) for r in conn.execute("SELECT * FROM evidence ORDER BY id")]
         releases = [dict(r) for r in conn.execute("SELECT * FROM release ORDER BY id")]
+    from nucleic.association_guard import sync_direction_reliability_qc
     from nucleic.evidence_gate import gate_revisions_for_export
     allowed_revs, _ = gate_revisions_for_export(store, kind)
     rows: list[dict[str, Any]] = []
+    training_dir_excluded: list[dict[str, Any]] = []
+    unreliable_strand_ids: set[int] = set()
+    if kind == "training":
+        with connect(store.path) as dir_conn:
+            for s0 in strands:
+                plain0 = s0.get("normalized_sequence") or s0.get("raw_sequence") or ""
+                mod0 = s0.get("effective_mod_notation") or s0.get("raw_mod_notation")
+                eff0 = s0.get("effective_mod_notation") or s0.get("raw_mod_notation") or plain0
+                ds0 = sync_direction_reliability_qc(
+                    dir_conn, entity_type="strand", entity_id=int(s0["id"]),
+                    mod_notation=eff0, plain_seq=plain0)
+                if not ds0["direction_reliable"]:
+                    unreliable_strand_ids.add(int(s0["id"]))
+    if kind == "training":
+        from nucleic.db import connect as _c
+        with _c(store.path) as _dc:
+            training_dir_excluded = [
+                {"strand_id": sid, "reason": "direction_conversion_unreliable_or_unparsed_modification"}
+                for sid in sorted(unreliable_strand_ids)]
     if kind in ("raw", "normalized", "approved", "training", "exceptions"):
         # 导出粒度：一条链 × 一条实际测量；同一化合物的全部有效读数逐条保留，不覆盖、不跨条件合并
         meas_by_rev: dict[int, list[dict[str, Any]]] = {}
@@ -383,6 +416,8 @@ def _export_rows(store, kind: str) -> list[dict[str, Any]]:
                               and q["severity"] == "blocker" for q in qc_open)
             if kind == "exceptions" and not (has_blocker or status in ("pending_review", "conflict", "rejected")):
                 continue
+            if kind == "training" and int(s["id"]) in unreliable_strand_ids:
+                continue  # 训练准入：方向转换不可靠或含未知修饰的链不进入训练集（原始候选仍在 raw/normalized 保留）
             eff_mod = s.get("effective_mod_notation") or s.get("raw_mod_notation") or ""
             for meas in meas_list:
                 eff_mval = (meas or {}).get("effective_raw_value") or (meas or {}).get("raw_value") or ""
@@ -489,17 +524,62 @@ def export_rows(rows: list[dict[str, Any]], *, format_name: str = "helix_generic
 
 def export_from_store(store, *, kind: str, out_path: str | Path,
                       format_name: str = "helix_generic", filters: dict[str, Any] | None = None) -> dict[str, Any]:
-    """六类导出统一入口，同时登记 export_run。"""
+    """六类导出统一入口，同时登记 export_run、传递方向可靠性告警并落盘可查询导出报告。"""
+    from nucleic.association_guard import DIRECTION_RELIABILITY_POLICY
     from nucleic.db import connect, insert_row
+    audit_warnings: list[dict[str, Any]] = []
+    diagnostics: dict[str, Any] = {}
     # CMsiRNAdb 官方格式必须按已核实双链配对组装，不经通用逐链行直接映射，避免 sense/antisense 错配与重复计数
-    rows = build_cm_sirnadb_rows(store, kind=kind) if format_name == "cm_sirnadb_tsv" else _export_rows(store, kind)
+    if format_name == "cm_sirnadb_tsv":
+        rows = build_cm_sirnadb_rows(store, kind=kind, audit_warnings=audit_warnings,
+                                     diagnostics=diagnostics)
+    else:
+        rows = _export_rows(store, kind)
+        # 通用导出同样对导出涉及链的方向不可靠情况给出可查询告警（不篡改其原始 effective_mod_notation）
+        from nucleic.modifications import reverse_notation_direction as _r
+        seen_s: set[tuple[int, str]] = set()
+        for r in rows:
+            eff = r.get("effective_mod_notation") or r.get("raw_mod_notation") or r.get("raw_sequence") or ""
+            key = (int(str(r.get("record_id", "0")).split(":")[1] or 0) if str(r.get("record_id", "")).startswith("strand:") else 0, str(eff))
+            if key in seen_s:
+                continue
+            seen_s.add(key)
+            if key[0] and eff:
+                dr = _r(str(eff))
+                if not dr["reliable"]:
+                    audit_warnings.append({
+                        "warning_type": "direction_conversion_unreliable", "record_id": r.get("record_id"),
+                        "reason": dr["reason"], "original_preserved": True,
+                        "policy_version": DIRECTION_RELIABILITY_POLICY["version"],
+                        "action": "原始修饰记法保留；衍生 3'→5' 方向转换判不可靠；训练导出已按策略排除"})
     info = export_rows(rows, format_name=format_name, out_path=out_path, filters=filters)
+    out_p = Path(out_path)
+    report_payload = {
+        "export_kind": kind, "format_name": format_name, "out_path": str(out_p),
+        "row_count": info["row_count"], "sha256": info["sha256"], "created_at": info["created_at"],
+        "direction_reliability_policy": DIRECTION_RELIABILITY_POLICY,
+        "audit_warning_count": len(audit_warnings), "audit_warnings": audit_warnings,
+        "gate_report": diagnostics.get("gate_report"),
+        "export_run_registration": "已写入 export_run 表（filter_json 含方向可靠性策略版本与告警计数）",
+    }
+    report_path = out_p.with_suffix(out_p.suffix + ".export_report.json")
+    report_path.write_text(__import__("json").dumps(report_payload, ensure_ascii=False, indent=2), encoding="utf-8")
     with connect(store.path) as conn:
         insert_row(conn, "export_run", {
             "release_id": None, "export_kind": kind, "file_format": format_name,
-            "filter_json": json_dump(filters or {}), "row_count": info["row_count"],
+            "filter_json": json_dump({"filters": filters or {},
+                                      "direction_policy_version": DIRECTION_RELIABILITY_POLICY["version"],
+                                      "audit_warning_count": len(audit_warnings),
+                                      "export_report_path": str(report_path)}),
+            "row_count": info["row_count"],
             "sha256": info["sha256"], "path_ref": str(out_path), "created_at": utc_now(),
         })
+    info["audit_warnings"] = audit_warnings
+    info["audit_warning_count"] = len(audit_warnings)
+    info["direction_reliability_policy"] = DIRECTION_RELIABILITY_POLICY
+    info["export_report_path"] = str(report_path)
+    if diagnostics.get("gate_report") is not None:
+        info["gate_report"] = diagnostics["gate_report"]
     return info
 
 
@@ -525,6 +605,7 @@ def export_acceptance_workbook(
     from openpyxl import Workbook, load_workbook
     from openpyxl.styles import Alignment, Font, PatternFill
     from openpyxl.utils import get_column_letter
+    from nucleic.integrity_eval import SOURCE_PROVIDED_CORE_FIELDS
 
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -648,15 +729,45 @@ def export_acceptance_workbook(
     }
     m_rows = []
     for k, cn in metric_names_cn.items():
+        if k not in m_after:
+            continue
         ma = m_after[k]
         mb = m_before.get(k, {})
         bv = f"{mb.get('value')} ({mb.get('numerator')}/{mb.get('denominator')})" if mb else "未提供"
         m_rows.append([cn, bv, f"{ma.get('value')} ({ma.get('numerator')}/{ma.get('denominator')})", ma.get("definition", "")])
+    for pk, pcn in (("record_precision", "记录级精确率 Precision（分子：一对一完整匹配记录数；分母：Helix 导出记录数）"),
+                    ("record_recall", "记录级召回率 Recall（分子：一对一完整匹配记录数；分母：参考记录数）"),
+                    ("record_f1", "记录级 F1（2PR/(P+R)，无有效分母时不可估计）")):
+        if pk in m_after:
+            ma = m_after[pk]
+            mb_f = m_before.get(pk)
+            bv_f = (f"{mb_f.get('value')} ({mb_f.get('numerator')}/{mb_f.get('denominator')})"
+                    if mb_f else "—（前次报告未计算该新指标）")
+            m_rows.append([pcn, bv_f, f"{ma.get('value')} ({ma.get('numerator')}/{ma.get('denominator')})", ma.get("definition", "")])
+
+    def _fmt_num4(v: Any) -> str:
+        return f"{v:.4f}" if isinstance(v, (int, float)) else str(v)
+
+    s_a = eval_report_after["summary"]
+    s_b = (eval_report_before or {}).get("summary", {})
+    verb_b = m_before.get("experiment_condition_accuracy", {}).get("verbatim_all_conditions_match_rate") or {}
+    verb_a = m_after["experiment_condition_accuracy"]["verbatim_all_conditions_match_rate"]
+    st26_b = m_before.get("full_scientific_record_match_rate", {}).get("strict_all_26_columns_verbatim_match") or {}
+    st26_a = m_after["full_scientific_record_match_rate"]["strict_all_26_columns_verbatim_match"]
+    cell_b_txt = (f"{s_b['exact_equal_field_cells']}/{s_b['total_compared_field_cells']} = {_fmt_num4(s_b['exact_equal_field_cell_rate'])}"
+                  if s_b.get("total_compared_field_cells") else "—（前次报告未计算）")
+    verb_b_txt = (f"{verb_b.get('value')} ({verb_b.get('numerator')}/{verb_b.get('denominator')})"
+                  if verb_b else "—（前次报告未计算）")
+    st26_b_txt = (f"{st26_b.get('value')} ({st26_b.get('numerator')}/{st26_b.get('denominator')})"
+                  if st26_b else "—（前次报告未计算）")
+    extra_b_txt = (f"{s_b.get('extra_error_record_count')} / {s_b.get('missing_reference_record_count')} / {s_b.get('duplicate_excess_record_count')}"
+                   if s_b.get("extra_error_record_count") is not None else "—（前次报告未计算）")
     extra_notes = [
-        ["26 列逐字完全一致单元格占比", "", f"{eval_report_after['summary']['exact_equal_field_cells']}/{eval_report_after['summary']['total_compared_field_cells']} = {eval_report_after['summary']['exact_equal_field_cell_rate']:.4f}", "官方含数据库自编流水号等外部注释字段，逐字口径会拉低该比例，故必须结合差异归因阅读"],
-        ["原文提供字段完整率", f"{m_before.get('field_completeness_rate', {}).get('source_provided_field_completeness_rate', {}).get('value', '')}", f"{m_after['field_completeness_rate']['source_provided_field_completeness_rate']['value']} ({m_after['field_completeness_rate']['source_provided_field_completeness_rate']['numerator']}/{m_after['field_completeness_rate']['source_provided_field_completeness_rate']['denominator']})", "仅统计专利原文明确提供的核心科研字段，不惩罚原文未提供的 Entrez/登录号等外部注释"],
-        ["实验条件逐字完全一致率（严格）", "", f"{m_after['experiment_condition_accuracy']['verbatim_all_conditions_match_rate']['value']} ({m_after['experiment_condition_accuracy']['verbatim_all_conditions_match_rate']['numerator']}/{m_after['experiment_condition_accuracy']['verbatim_all_conditions_match_rate']['denominator']})", "严格字符串口径下 HeLa/Hela 与 88/88.0 不相等；语义口径为 1.0，两种口径同时如实列出"],
-        ["26 列全列逐字完全一致记录占比", "", f"{m_after['full_scientific_record_match_rate']['strict_all_26_columns_verbatim_match']['value']} ({m_after['full_scientific_record_match_rate']['strict_all_26_columns_verbatim_match']['numerator']}/{m_after['full_scientific_record_match_rate']['strict_all_26_columns_verbatim_match']['denominator']})", "受 4 个原文未提供字段与格式变体影响，严格 26 列逐字一致仍为 0，不能据此声称 26 列全等"],
+        ["26 列逐字完全一致单元格占比", cell_b_txt, f"{s_a.get('exact_equal_field_cells')}/{s_a.get('total_compared_field_cells')} = {_fmt_num4(s_a.get('exact_equal_field_cell_rate'))}", "官方含数据库自编流水号等外部注释字段，逐字口径会拉低该比例，故必须结合差异归因阅读"],
+        ["原文提供字段完整率", f"{m_before.get('field_completeness_rate', {}).get('source_provided_field_completeness_rate', {}).get('value', '')}", f"{m_after['field_completeness_rate']['source_provided_field_completeness_rate']['value']} ({m_after['field_completeness_rate']['source_provided_field_completeness_rate']['numerator']}/{m_after['field_completeness_rate']['source_provided_field_completeness_rate']['denominator']})", f"仅统计专利原文明确提供的 {len(SOURCE_PROVIDED_CORE_FIELDS)} 个核心科研字段中参考非空单元格，不惩罚原文未提供的外部注释字段"],
+        ["实验条件逐字完全一致率（严格）", verb_b_txt, f"{verb_a.get('value')} ({verb_a.get('numerator')}/{verb_a.get('denominator')})", "严格字符串口径下 HeLa/Hela 与 88/88.0 不相等；语义口径单独列出"],
+        ["26 列全列逐字完全一致记录占比", st26_b_txt, f"{st26_a.get('value')} ({st26_a.get('numerator')}/{st26_a.get('denominator')})", "受 4 个原文未提供字段与格式变体影响，严格 26 列逐字一致单独列示，不以语义口径冒充"],
+        ["额外错误记录数 / 缺失参考记录数 / 重复多余记录数", extra_b_txt, f"{s_a.get('extra_error_record_count')} / {s_a.get('missing_reference_record_count')} / {s_a.get('duplicate_excess_record_count')}", "记录级集合核对：额外记录导致 Precision/F1 下降并在此显式计数，绝不静默覆盖或并入完整匹配分子"],
     ]
     write_table(ws5, ["指标/事项", "整改前数值", "整改后数值", "口径与说明"], m_rows + extra_notes,
                 widths={1: 34, 2: 30, 3: 30, 4: 80})
@@ -665,7 +776,7 @@ def export_acceptance_workbook(
     s_after = eval_report_after["summary"]
     notes = [
         ["五类归因汇总（整改后）", json_dump(s_after["five_category_counts"]), f"等价格式变体 {s_after['format_equivalent_variant_cells']} 格（不计为提取错误）", "五类：原文提供但遗漏/系统提取错误/跨实体关联错误/原文未提供/尚无法可靠解析"],
-        ["整改前五类归因汇总", json_dump((eval_report_before or {}).get("summary", {}).get("five_category_counts", {})), "", "整改前 56 格属于原文提供但系统遗漏"],
+        ["整改前五类归因汇总", json_dump(s_b.get("five_category_counts", {})), f"整改后原文提供但遗漏 {s_after['five_category_counts'].get('source_provided_but_system_omitted', 0)} 格", f"整改前 {s_b.get('five_category_counts', {}).get('source_provided_but_system_omitted', '—')} 格属于原文提供但系统遗漏"],
         ["官方参考数据使用边界", "官方 CMsiRNAdb 数据仅用于对照评测与本工作簿参考列", "未回填到 Helix 提取/配对/导出结果", "Helix 配对与修饰来自 PDF 原件表2图像 OCR + 专利文本证据"],
         ["复核性质声明", review_meta.get("note", "开发 Agent 对照原件模拟复核流程，非独立人工金标准"), review_meta.get("reviewer", ""), "独立人工金标准须由负责人实际核对并填写“人工审核记录”表后确认"],
     ]
