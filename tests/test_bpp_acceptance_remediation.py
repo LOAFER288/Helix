@@ -258,6 +258,7 @@ class TestEndToEndGeneModExportAndWorkbook(unittest.TestCase):
         html_p = tdp / "pub.html"
         html_p.write_text(
             "<html><body><p>SS正义链，AS反义链，二者反向互补。</p>"
+            f"<p>SS序列 {SENSE_SEQ_D1} 修饰记法 {SENSE_MOD_D1}；AS反义链序列 {ANTI_SEQ_D1}。</p>"
             "<p>CTNNB1靶基因 siRNA D1 转染HeLa细胞，浓度100nM，48h，抑制率88%。mA为2-O-Me修饰。</p></body></html>",
             encoding="utf-8")
         html_text = parse_publisher_html(html_p.read_text(encoding="utf-8"))["text"]

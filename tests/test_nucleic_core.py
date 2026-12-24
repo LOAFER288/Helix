@@ -64,7 +64,7 @@ class TestDatabase(unittest.TestCase):
 
     def test_review_blocked_by_qc_and_release_requires_approval(self):
         src_file = Path(self.tmp.name) / "seed.txt"
-        src_file.write_text("seed evidence", encoding="utf-8")
+        src_file.write_text("seed evidence D1 AUGCUU", encoding="utf-8")
         with connect(self.db) as conn:
             pub_id = insert_row(conn, "patent_publication", {"authority": "CN", "publication_number": "CN111111111A"})
             comp_id = insert_row(conn, "compound", {"publication_id": pub_id, "source_compound_id": "D1"})
@@ -82,11 +82,12 @@ class TestDatabase(unittest.TestCase):
                 "media_type": "text/plain", "acquired_at": "2026-12-19T00:00:00Z"})
             ev = insert_row(conn, "evidence", {
                 "source_version_id": src, "evidence_key": "core_seed",
-                "raw_text": "seed evidence", "raw_text_sha256": sha256_text("seed evidence"),
+                "raw_text": "seed evidence D1 AUGCUU", "raw_text_sha256": sha256_text("seed evidence D1 AUGCUU"),
                 "extraction_method": "plain_text_file", "parser_version": "v", "confidence": "native",
                 "created_at": "2026-12-19T00:00:00Z"})
             insert_row(conn, "observation_evidence", {"evidence_id": ev, "entity_type": "strand",
-                                                      "entity_id": sid, "role": "supports"})
+                                                      "entity_id": sid, "field_path": "raw_sequence",
+                                                      "role": "supports"})
             insert_row(conn, "relation", {
                 "from_type": "compound_revision", "from_id": rev_id, "to_type": "strand",
                 "to_id": sid, "relation_type": "compound_seqid", "match_basis": "seed",

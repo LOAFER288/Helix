@@ -21,7 +21,7 @@ from nucleic.semantic_budget import PersistentSemanticCache, SemanticBudgetContr
 from nucleic.store import Store
 from nucleic.workflow import (SOURCE_PRIORITY, evidence_supports_duplex,
                               reconcile_sources, verify_relations)
-from tests.test_milestone_b_plus import seed_compound
+from tests.test_milestone_b_plus import build_seed_raw_text, seed_compound
 
 
 class TestP0StrandExport(unittest.TestCase):
@@ -49,23 +49,33 @@ class TestP0StrandExport(unittest.TestCase):
             ids = seed_compound(store, db, status="approved", seq="AUGCUU")
             with connect(db) as conn:
                 # 再建一条 sense 链但无已确认 duplex_pair 关系
+                ev_seed_id = conn.execute("SELECT id FROM evidence WHERE evidence_key='ev_seed'").fetchone()["id"]
                 ss = insert_row(conn, "strand", {
                     "compound_revision_id": ids["rev_id"], "role": "sense", "role_raw": None,
                     "raw_sequence": "AAGCAU", "normalized_sequence": "AAGCAU",
                     "normalized_direction": "5_to_3", "polymer_type": "RNA",
                     "created_at": "2026-12-20T00:00:00Z"})
                 insert_row(conn, "observation_evidence", {
-                    "evidence_id": conn.execute("SELECT id FROM evidence WHERE evidence_key='ev_seed'").fetchone()["id"],
-                    "entity_type": "strand", "entity_id": ss, "role": "supports"})
+                    "evidence_id": ev_seed_id, "entity_type": "strand", "entity_id": ss,
+                    "field_path": "raw_sequence", "role": "supports"})
+                insert_row(conn, "relation", {
+                    "from_type": "compound_revision", "from_id": ids["rev_id"], "to_type": "strand",
+                    "to_id": ss, "relation_type": "compound_seqid", "match_basis": "seq_id_no",
+                    "match_method": "rule", "status": "confirmed", "evidence_id": ev_seed_id,
+                    "created_at": "2026-12-20T00:00:00Z"})
                 insert_row(conn, "review_event", {
                     "entity_type": "compound_revision", "entity_id": ids["rev_id"],
                     "reviewer": "owner", "reviewed_at": "2026-12-20T00:00:00Z",
                     "decision": "approve", "reason": "verified", "created_at": "2026-12-20T00:00:00Z"})
+            # v0.7.2 收紧：修订内存在 sense+anti 但无已确认 duplex_pair 时，不再“丢弃正义链只导反义链”，
+            # 而是整条修订拒绝正式导出（避免把不完整/未配对双链当作已核验双链数据发布）；候选仍保留在 raw 导出。
+            gate = evaluate_evidence_gate(store, "compound_revision", ids["rev_id"])
+            self.assertFalse(gate["ok"])
+            self.assertTrue(any("duplex_pair" in f for f in gate["failures"]), gate["failures"])
             rows = build_cm_sirnadb_rows(store, kind="approved")
-            self.assertEqual(len(rows), 1)
-            self.assertEqual(rows[0]["Antisense_seqence"], "AUGCUU")
-            self.assertEqual(rows[0]["Sense_seqence"], "")  # 无确认配对证据不得填入正义链
-            self.assertEqual(list(rows[0].keys()), CMSIRNADB_COLUMNS)
+            self.assertEqual(rows, [])
+            raw_rows = _export_rows(store, "raw")
+            self.assertEqual(len(raw_rows), 2)
         finally:
             tmp.cleanup()
 
@@ -83,7 +93,13 @@ class TestP0StrandExport(unittest.TestCase):
                     "normalized_direction": "5_to_3", "polymer_type": "RNA",
                     "created_at": "2026-12-20T00:00:00Z"})
                 insert_row(conn, "observation_evidence", {
-                    "evidence_id": ev_id, "entity_type": "strand", "entity_id": ss, "role": "supports"})
+                    "evidence_id": ev_id, "entity_type": "strand", "entity_id": ss,
+                    "field_path": "raw_sequence", "role": "supports"})
+                insert_row(conn, "relation", {
+                    "from_type": "compound_revision", "from_id": ids["rev_id"], "to_type": "strand",
+                    "to_id": ss, "relation_type": "compound_seqid", "match_basis": "seq_id_no",
+                    "match_method": "rule", "status": "confirmed", "evidence_id": ev_id,
+                    "created_at": "2026-12-20T00:00:00Z"})
                 insert_row(conn, "relation", {
                     "from_type": "strand", "from_id": ids["strand_id"], "to_type": "strand",
                     "to_id": ss, "relation_type": "duplex_pair", "status": "confirmed",
@@ -125,25 +141,67 @@ class TestP0MultiMeasurementExport(unittest.TestCase):
                     "raw_sequence": "AAGCAU", "normalized_sequence": "AAGCAU",
                     "created_at": "2026-12-20T00:00:00Z"})
                 ev_id = conn.execute("SELECT id FROM evidence WHERE evidence_key='ev_seed'").fetchone()["id"]
+                src_id = conn.execute("SELECT source_version_id FROM evidence WHERE id=?", (ev_id,)).fetchone()[0]
                 insert_row(conn, "observation_evidence", {"evidence_id": ev_id, "entity_type": "strand",
-                                                          "entity_id": ss, "role": "supports"})
-                for cell, conc, tm, vals in [("Hep3B", "10nM", "24h", ["90.1", "88.4"]),
-                                             ("Huh7", "50nM", "48h", ["71.5", "69.0", "66.2"])]:
+                                                          "entity_id": ss, "field_path": "raw_sequence",
+                                                          "role": "supports"})
+                insert_row(conn, "relation", {
+                    "from_type": "compound_revision", "from_id": ids["rev_id"], "to_type": "strand",
+                    "to_id": ss, "relation_type": "compound_seqid", "match_basis": "seq_id_no",
+                    "match_method": "rule", "status": "confirmed", "evidence_id": ev_id,
+                    "created_at": "2026-12-20T00:00:00Z"})
+                insert_row(conn, "relation", {
+                    "from_type": "strand", "from_id": ids["strand_id"], "to_type": "strand",
+                    "to_id": ss, "relation_type": "duplex_pair", "status": "confirmed",
+                    "match_basis": "duplex_verified", "match_method": "reviewer_verified",
+                    "evidence_id": ev_id, "created_at": "2026-12-20T00:00:00Z"})
+
+                def mk_ev(key: str, text: str) -> int:
+                    # 每条独立证据对应独立可重放文本文件，严禁拿同一段无关可重放文本顶替不同字段值；
+                    # 复用当前 conn 避免外层未提交写事务与内层连接产生 SQLite 写锁冲突
+                    fp = Path(db).parent / f"{key}.txt"
+                    fp.write_text(text, encoding="utf-8")
+                    s_id = insert_row(conn, "source_version", {
+                        "publication_id": ids["pub_id"], "role": "pdf_body", "source_namespace": "test_fragment",
+                        "path_ref": str(fp), "sha256": sha256_bytes(fp.read_bytes()),
+                        "byte_size": fp.stat().st_size, "media_type": "text/plain",
+                        "license_status": "public_patent", "access_status": "local_restricted",
+                        "acquired_at": "2026-12-20T00:00:00Z", "created_at": "2026-12-20T00:00:00Z"})
+                    return insert_row(conn, "evidence", {
+                        "source_version_id": s_id, "evidence_key": key, "raw_text": text,
+                        "raw_text_sha256": sha256_text(text), "extraction_method": "plain_text_file",
+                        "parser_version": "helix-patent-parser/0.1.0", "confidence": "native",
+                        "created_at": "2026-12-20T00:00:00Z"})
+
+                for idx, (cell, conc, tm, vals) in enumerate([
+                        ("Hep3B", "10nM", "24h", ["90.1", "88.4"]),
+                        ("Huh7", "50nM", "48h", ["71.5", "69.0", "66.2"])]):
                     eid = insert_row(conn, "experiment", {
                         "compound_revision_id": ids["rev_id"], "cell_line_raw": cell,
                         "concentration_raw": conc, "time_raw": tm, "assay_method_raw": "qPCR",
                         "status": "normalized", "created_at": "2026-12-20T00:00:00Z"})
-                    insert_row(conn, "observation_evidence", {"evidence_id": ev_id, "entity_type": "experiment",
-                                                              "entity_id": eid, "role": "supports"})
-                    for v in vals:
+                    cond_ev = mk_ev(f"ev_cond_{idx}", f"D1 {cell} {conc} {tm} qPCR {' '.join(vals)}")
+                    insert_row(conn, "observation_evidence", {"evidence_id": cond_ev, "entity_type": "experiment",
+                                                              "entity_id": eid, "field_path": "experiment_conditions",
+                                                              "role": "supports"})
+                    first_m_ev = None
+                    for j, v in enumerate(vals):
                         mid = insert_row(conn, "measurement", {
                             "experiment_id": eid, "raw_metric_name": "Inhibition", "raw_value": v,
                             "raw_unit": "%", "metric_type": "silencing_percent",
                             "numeric_value": float(v), "unit": "%", "status": "normalized",
                             "created_at": "2026-12-20T00:00:00Z"})
-                        insert_row(conn, "observation_evidence", {"evidence_id": ev_id,
+                        m_ev = mk_ev(f"ev_m_{idx}_{j}", f"D1 {cell} {conc} {tm} Inhibition {v}%")
+                        first_m_ev = first_m_ev or m_ev
+                        insert_row(conn, "observation_evidence", {"evidence_id": m_ev,
                                                                   "entity_type": "measurement",
-                                                                  "entity_id": mid, "role": "supports"})
+                                                                  "entity_id": mid, "field_path": "raw_value",
+                                                                  "role": "supports"})
+                    insert_row(conn, "relation", {
+                        "from_type": "strand", "from_id": ids["strand_id"], "to_type": "experiment",
+                        "to_id": eid, "relation_type": "compound_measurement", "match_basis": "verified",
+                        "match_method": "reviewer_verified", "status": "confirmed", "evidence_id": first_m_ev,
+                        "created_at": "2026-12-20T00:00:00Z"})
             rows = _export_rows(store, "approved")
             # 2 条链 × 6 条测量（每条链都对应全部测量，不覆盖、不合并跨条件）
             self.assertEqual(len(rows), 12)
@@ -202,7 +260,7 @@ class TestP0EvidenceGate(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.store.review(entity_type="compound_revision", entity_id=self.ids["rev_id"],
                               reviewer="owner", decision="approve")
-        src_file.write_text("seed raw evidence text", encoding="utf-8")
+        src_file.write_text(build_seed_raw_text(), encoding="utf-8")
         self.store.set_status("compound_revision", self.ids["rev_id"], "pending_review")
         self.store.review(entity_type="compound_revision", entity_id=self.ids["rev_id"],
                           reviewer="owner", decision="approve")
@@ -212,7 +270,7 @@ class TestP0EvidenceGate(unittest.TestCase):
             "path_ref": str(src_file), "sha256": sha256_bytes(src_file.read_bytes()),
             "byte_size": src_file.stat().st_size, "media_type": "text/plain",
             "license_status": "revoked", "access_status": "local_restricted"})
-        bad_key = self.store.add_evidence(revoked_src, raw_text="seed raw evidence text",
+        bad_key = self.store.add_evidence(revoked_src, raw_text=build_seed_raw_text(),
                                           extraction_method="plain_text_file")
         with connect(self.db) as conn:
             ev_id = conn.execute("SELECT id FROM evidence WHERE evidence_key=?", (bad_key,)).fetchone()["id"]

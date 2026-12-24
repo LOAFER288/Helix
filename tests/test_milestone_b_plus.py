@@ -25,6 +25,25 @@ OFFICIAL_TSV = ROOT.parent / "output" / "milestone-b-research" / "CMsiRNA_data_u
 OCR_PYTHON = ROOT.parent / "output" / "ocr-venv" / "Scripts" / "python.exe"
 
 
+def build_seed_raw_text(seq: str = "AUGCUU", mod: str = "mCmUmGmCmUmU", value: str = "85.2") -> str:
+    """合成原件文本：同时包含 D1 标识、正/反义序列、修饰记法、实验条件与测量值，供字段级证据核验。"""
+    return f"D1 {seq} {mod} AAGCAU CTNNB1 Hep3B 10nM 24h RT-PCR Inhibition {value}%"
+
+
+def add_text_fragment_evidence(store: Store, publication_id: int, evidence_key: str, text: str) -> int:
+    """为独立文本片段创建独立原件文件 + source_version + evidence（保证纯文本证据可完整重放）。"""
+    file_path = Path(store.path).parent / f"{evidence_key}.txt"
+    file_path.write_text(text, encoding="utf-8")
+    src_id = store.register_source({
+        "publication_id": publication_id, "role": "pdf_body", "source_namespace": "test_fragment",
+        "path_ref": str(file_path), "sha256": sha256_bytes(file_path.read_bytes()),
+        "byte_size": file_path.stat().st_size, "media_type": "text/plain",
+        "license_status": "public_patent", "access_status": "local_restricted"})
+    key = store.add_evidence(src_id, raw_text=text, extraction_method="plain_text_file")
+    with connect(store.path) as conn:
+        return int(conn.execute("SELECT id FROM evidence WHERE evidence_key=?", (key,)).fetchone()["id"])
+
+
 def seed_compound(store: Store, db: Path, *, seq: str = "AUGCUU", mod: str = "mCmUmGmCmUmU",
                   value: str = "85.2", status: str = "normalized") -> dict:
     with connect(db) as conn:
@@ -50,7 +69,7 @@ def seed_compound(store: Store, db: Path, *, seq: str = "AUGCUU", mod: str = "mC
             "unit": "%", "status": "normalized", "created_at": "2026-12-20T00:00:00Z"})
         # 真实原件与可重放证据：禁止以虚构哈希/不可访问原件通过审核闸门
         src_file = Path(db).parent / "seed_source.txt"
-        raw_text = "seed raw evidence text"
+        raw_text = build_seed_raw_text(seq, mod, value)
         src_file.write_text(raw_text, encoding="utf-8")
         src = insert_row(conn, "source_version", {
             "publication_id": pub_id, "role": "pdf_body", "source_namespace": "test",
@@ -63,15 +82,22 @@ def seed_compound(store: Store, db: Path, *, seq: str = "AUGCUU", mod: str = "mC
             "raw_text_sha256": sha256_text(raw_text), "extraction_method": "plain_text_file",
             "parser_version": "helix-patent-parser/0.1.0", "confidence": "native",
             "created_at": "2026-12-20T00:00:00Z"})
-        insert_row(conn, "observation_evidence", {"evidence_id": ev, "entity_type": "strand",
-                                                  "entity_id": sid, "role": "supports"})
+        for fp in ("raw_sequence", "modification_notation"):
+            insert_row(conn, "observation_evidence", {"evidence_id": ev, "entity_type": "strand",
+                                                      "entity_id": sid, "field_path": fp, "role": "supports"})
         insert_row(conn, "observation_evidence", {"evidence_id": ev, "entity_type": "experiment",
-                                                  "entity_id": exp_id, "role": "supports"})
+                                                  "entity_id": exp_id, "field_path": "experiment_conditions",
+                                                  "role": "supports"})
         insert_row(conn, "observation_evidence", {"evidence_id": ev, "entity_type": "measurement",
-                                                  "entity_id": mid, "role": "supports"})
+                                                  "entity_id": mid, "field_path": "raw_value", "role": "supports"})
         insert_row(conn, "relation", {
             "from_type": "compound_revision", "from_id": rev_id, "to_type": "strand",
             "to_id": sid, "relation_type": "compound_seqid", "match_basis": "seed_evidence",
+            "match_method": "deterministic_seed", "status": "confirmed", "evidence_id": ev,
+            "created_at": "2026-12-20T00:00:00Z"})
+        insert_row(conn, "relation", {
+            "from_type": "strand", "from_id": sid, "to_type": "experiment",
+            "to_id": exp_id, "relation_type": "compound_measurement", "match_basis": "seed_evidence",
             "match_method": "deterministic_seed", "status": "confirmed", "evidence_id": ev,
             "created_at": "2026-12-20T00:00:00Z"})
     return {"pub_id": pub_id, "compound_id": comp_id, "rev_id": rev_id, "strand_id": sid,
@@ -286,11 +312,12 @@ class TestReleaseFreeze(unittest.TestCase):
                 "entity_type": "compound_revision", "entity_id": self.ids["rev_id"],
                 "reviewer": "owner", "reviewed_at": "2026-12-20T00:00:00Z",
                 "decision": "approve", "reason": "seed verified", "created_at": "2026-12-20T00:00:00Z"})
+            ev_seed_id = conn.execute("SELECT id FROM evidence WHERE evidence_key='ev_seed'").fetchone()["id"]
             insert_row(conn, "relation", {
                 "from_type": "compound_revision", "from_id": self.ids["rev_id"],
                 "to_type": "strand", "to_id": self.ids["strand_id"],
                 "relation_type": "compound_seqid", "match_basis": "seq_id_no", "match_method": "rule",
-                "status": "confirmed", "created_at": "2026-12-20T00:00:00Z"})
+                "status": "confirmed", "evidence_id": ev_seed_id, "created_at": "2026-12-20T00:00:00Z"})
 
     def tearDown(self):
         self.tmp.cleanup()
