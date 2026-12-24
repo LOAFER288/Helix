@@ -190,6 +190,18 @@ class Store:
                 from nucleic.documents import parse_publisher_html
                 text = path.read_text(encoding="utf-8", errors="replace")
                 return {"supported": True, "text": parse_publisher_html(text)["text"]}
+            if method == "publisher_html_table" and str(ev.get("table_id") or "").startswith("desc_t"):
+                from nucleic.description_html import parse_description_tables
+                text = path.read_text(encoding="utf-8", errors="replace")
+                tables = [t["rows"] for t in parse_description_tables(text)["tables"] if t["rows"]]
+                m = re.search(r"desc_t(\d+)$", str(ev.get("table_id") or ""))
+                if not m:
+                    return {"supported": True, "error": "missing_table_location"}
+                idx = int(m.group(1)) - 1
+                row_idx = int(ev.get("table_row") or 0) - 1
+                if not (0 <= idx < len(tables)) or not (0 <= row_idx < len(tables[idx])):
+                    return {"supported": True, "error": "table_or_row_not_found"}
+                return {"supported": True, "text": " | ".join(tables[idx][row_idx])}
             if method == "publisher_html_table":
                 from nucleic.documents import parse_publisher_html
                 text = path.read_text(encoding="utf-8", errors="replace")
