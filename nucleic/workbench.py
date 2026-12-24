@@ -473,6 +473,32 @@ def render_review_workbench() -> None:
     gate = evaluate_evidence_gate(store, "compound_revision", rec["revision_id"])
     st.json({"通过": gate["ok"], "检查": {k: v for k, v in gate["checks"].items() if k != "source_results"},
              "失败项": gate["failures"]})
+    with connect(store.path) as conn:
+        open_qcs = [dict(r) for r in conn.execute("""
+            SELECT q.id, q.entity_type, q.entity_id, q.rule_id, q.severity, q.message
+            FROM qc_issue q
+            WHERE q.status='open' AND (
+              (q.entity_type='compound_revision' AND q.entity_id=?)
+              OR (q.entity_type='strand' AND q.entity_id IN (SELECT id FROM strand WHERE compound_revision_id=?))
+              OR (q.entity_type='experiment' AND q.entity_id IN (SELECT id FROM experiment WHERE compound_revision_id=?))
+            ) ORDER BY CASE WHEN q.severity='blocker' THEN 0 ELSE 1 END, q.id
+        """, (rec["revision_id"], rec["revision_id"], rec["revision_id"]))]
+    if open_qcs:
+        st.caption(f"本修订关联的打开态 QC 共 {len(open_qcs)} 条（blocker 会拦截正式审核；warning 如未识别修饰保留提示需人工知悉）")
+        st.dataframe(open_qcs, width="stretch", hide_index=True)
+        qc_reason = st.text_input("QC 核对解除理由（必填，写入审核事件）", key="n_qc_resolve_reason")
+        if st.button("核对原件后解除本修订 open QC（保留原记录）", key="n_qc_resolve_btn"):
+            try:
+                rv_val = st.session_state.get("n_formal_reviewer") or "owner"
+                ids_strand = [int(r["id"]) for r in store.find("strand", f"compound_revision_id={rec['revision_id']}")]
+                n_res = store.resolve_qc_issues("compound_revision", int(rec["revision_id"]),
+                                               reviewer=rv_val, reason=qc_reason)
+                if ids_strand:
+                    n_res += store.resolve_qc_issues("strand", ids_strand, reviewer=rv_val, reason=qc_reason)
+                st.success(f"已留痕解除 {n_res} 条 open QC（原 QC 记录保留为 resolved），请重新查看准入检查")
+                st.rerun()
+            except Exception as exc:
+                st.error(f"QC 解除失败：{exc}")
     rv = st.text_input("审核主体（记录到 review_event）", value="owner", key="n_formal_reviewer")
     if st.button("审核通过并发布冻结（需通过全部准入检查）", key="n_formal_release"):
         try:
