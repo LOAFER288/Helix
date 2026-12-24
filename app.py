@@ -893,9 +893,12 @@ def main() -> None:
     is_admin = st.session_state.get("access_role") == "admin"
     # 里程碑 B 页签通过 HELIX_MILESTONE_B_UI=1 显式开启，默认入口保持原有页签不变
     show_milestone_b = os.environ.get("HELIX_MILESTONE_B_UI") == "1"
+    show_br_batch = os.environ.get("HELIX_BR_BATCH_UI") == "1"
     labels = ["智能问答", "管线速查", "试验复盘"]
     if show_milestone_b:
         labels += ["小核酸数据库", "专利提取工作台", "人工审核工作台"]
+    if show_br_batch:
+        labels += ["BR批量提取"]
     tab_qa, tab_pipeline, tab_trials, *extra = st.tabs(labels + (["系统日志"] if is_admin else []))
     with tab_qa:
         from literature.workspace import render
@@ -915,8 +918,12 @@ def main() -> None:
         with extra[2]:
             from nucleic.workbench import render_review_workbench
             render_review_workbench()
-    if is_admin:
+    if show_br_batch:
         with extra[3 if show_milestone_b else 0]:
+            from nucleic.workbench import render_br_batch_workbench
+            render_br_batch_workbench()
+    if is_admin:
+        with extra[(3 if show_milestone_b else 0) + (1 if show_br_batch else 0)]:
             render_logs_tab(db_path)
 
     ui_style.render_footer()

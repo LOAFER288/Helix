@@ -587,3 +587,69 @@ def render_review_workbench() -> None:
     history = store.find("review_event", "1=1 ORDER BY id DESC LIMIT 20")
     st.dataframe([{k: h[k] for k in ("entity_type", "entity_id", "reviewer", "decision", "reviewed_at", "reason")}
                   for h in history], width="stretch", hide_index=True)
+
+
+def render_br_batch_workbench() -> None:
+    """BR-6 批量提取与审核队列工作台（不绕过 v0.7.3 内容哈希与发布闸门）。"""
+    from nucleic.br_batch import BrBatchWorkbench, review_queue_summary
+    from nucleic.br_model_assist import UNCERTAINTY_GRADES
+
+    st.header("BR 批量提取与审核队列")
+    st.caption("用于课题组批量处理公开专利 PDF；所有结果均为候选，正式导出仍走人工审核与内容哈希绑定。")
+    with st.expander("不确定性分级说明", expanded=False):
+        st.json(UNCERTAINTY_GRADES)
+
+    wb = BrBatchWorkbench(Store(DEFAULT_NUCLEIC_DB))
+    st.subheader("批量入队")
+    spec = st.text_area(
+        "每行一条：公开号|PDF绝对路径|出版方描述HTML路径（可选）",
+        height=110, key="br_batch_spec",
+        placeholder="CN112020556A|E://patents//CN112020556A.pdf|E://patents//CN112020556A.html",
+    )
+    if st.button("加入队列", key="br_batch_enqueue"):
+        items = []
+        for line in spec.splitlines():
+            parts = [p.strip() for p in line.split("|")]
+            if len(parts) < 2 or not parts[0] or not parts[1]:
+                continue
+            items.append({"publication": parts[0], "pdf_path": parts[1],
+                          "html_aux": parts[2] if len(parts) > 2 and parts[2] else None})
+        if items:
+            try:
+                res = wb.enqueue(items)
+                st.success(f"入队完成：新建 {res['created']}，复用 {res['reused']}")
+            except Exception as exc:
+                st.error(f"入队失败：{type(exc).__name__}: {exc}")
+        else:
+            st.warning("未识别到有效条目")
+
+    st.subheader("任务进度")
+    status = wb.status()
+    st.json({k: v for k, v in status.items() if k != "items"})
+    if status["items"]:
+        st.dataframe(status["items"], width="stretch", hide_index=True)
+        col1, col2 = st.columns(2)
+        with col1:
+            if st.button("执行下一条", key="br_batch_run_next"):
+                with st.spinner("正在提取…"):
+                    try:
+                        out = wb.run_next()
+                        st.success(f"已执行：{out.get('task_id')} / {out.get('status')}")
+                    except Exception as exc:
+                        st.error(f"执行失败：{type(exc).__name__}: {exc}")
+        with col2:
+            pause_id = st.selectbox("暂停任务", [""] + [i["task_id"] for i in status["items"]],
+                                    key="br_batch_pause_id")
+            if pause_id and st.button("暂停", key="br_batch_pause"):
+                wb.pause(pause_id)
+                st.rerun()
+        if st.button("恢复失败/已取消任务", key="br_batch_retry"):
+            st.write(wb.retry_failed())
+            st.rerun()
+
+    st.subheader("审核队列与准入说明")
+    summary = review_queue_summary(Store(DEFAULT_NUCLEIC_DB))
+    st.json({k: v for k, v in summary.items() if k != "priority_queue"})
+    if summary["priority_queue"]:
+        st.dataframe(summary["priority_queue"], width="stretch", hide_index=True)
+    st.info("正式审核请在「人工审核工作台」页签按内容哈希绑定执行，本页不提供直接发布按钮。")
