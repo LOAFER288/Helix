@@ -978,6 +978,13 @@ def persist_candidates(store: Store, bundle: dict[str, Any]) -> dict[str, Any]:
                     "message": issue["message"], "evidence_id": ev_row["id"] if ev_row else None,
                     "created_at": utc_now(),
                 })
+            # 方向转换可靠性 QC 在提取持久化阶段即落库（warning 级，原始修饰记法不删除）
+            from nucleic.association_guard import sync_direction_reliability_qc
+            sync_direction_reliability_qc(
+                conn, entity_type="strand", entity_id=strand_id,
+                mod_notation=s.get("raw_mod_notation"),
+                plain_seq=s.get("normalized_sequence") or s.get("raw_sequence") or "",
+                evidence_id=ev_row["id"] if ev_row else None)
             seq_by_cid.setdefault(cid, []).append(strand_id)
             strand_ids_by_seq_index.append(strand_id)
             rev_by_cid[cid] = rev_id

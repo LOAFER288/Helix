@@ -423,6 +423,8 @@ class Store:
         decision='revise' 且提供 revised_fields 时生成新的有效 revision 并返回新 revision id；
         其余决策返回 review_event id。任一步骤失败全部回滚。
         """
+        if not str(reviewer or "").strip():
+            raise ValueError("review requires non-empty reviewer identity")
         with connect(self.path) as conn:
             row = get_row(conn, entity_type, entity_id)
             if not row:
@@ -779,6 +781,54 @@ class Store:
                 "change_basis": reason or "manual reviewer correction",
                 "created_at": now,
             })
+        # 额外写入以新子实体 ID 为锚点的逐实体修订历史，供证据准入闸门核对“有效值修订有显式人工修订记录”
+        for old_s in old_strands:
+            new_sid = strand_map[int(old_s["id"])]
+            if "normalized_sequence" in seq_changes and int(target_strand_id or 0) == int(old_s["id"]):
+                insert_row(conn, "revision_history", {
+                    "entity_type": "strand", "entity_id": new_sid, "previous_entity_id": old_s["id"],
+                    "revision_no": int(next_no), "field_name": "normalized_sequence",
+                    "raw_value": old_s.get("raw_sequence") or "", "normalized_value": old_s.get("normalized_sequence") or "",
+                    "revised_value": str(seq_changes["normalized_sequence"]),
+                    "change_basis": reason or "manual reviewer correction", "created_at": now,
+                })
+            if ("modification_notation" in rf or "effective_mod_notation" in seq_changes) and int(target_strand_id or 0) == int(old_s["id"]):
+                insert_row(conn, "revision_history", {
+                    "entity_type": "strand", "entity_id": new_sid, "previous_entity_id": old_s["id"],
+                    "revision_no": int(next_no), "field_name": "effective_mod_notation",
+                    "raw_value": old_s.get("raw_mod_notation") or "",
+                    "normalized_value": old_s.get("effective_mod_notation") or old_s.get("raw_mod_notation") or "",
+                    "revised_value": str(rf.get("modification_notation") or seq_changes.get("effective_mod_notation") or ""),
+                    "change_basis": reason or "manual reviewer correction", "created_at": now,
+                })
+        for old_e in old_exps:
+            exp_changes = dict(exp_rf.get(str(old_e["id"]), exp_rf.get(old_e["id"], {}))) if exp_rf else {}
+            if flat_exp_id is not None and int(flat_exp_id) == int(old_e["id"]):
+                exp_changes.update(flat_exp_fields)
+            for k, v in exp_changes.items():
+                insert_row(conn, "revision_history", {
+                    "entity_type": "experiment", "entity_id": exp_map[int(old_e["id"])],
+                    "previous_entity_id": int(old_e["id"]), "revision_no": int(next_no), "field_name": str(k),
+                    "raw_value": str(old_e.get(k) or ""), "normalized_value": str(old_e.get(k) or ""),
+                    "revised_value": str(v), "change_basis": reason or "manual reviewer correction", "created_at": now,
+                })
+        for old_e in old_exps:
+            meas_rf = rf.get("measurements") if isinstance(rf.get("measurements"), dict) else {}
+            for m_old in conn.execute("SELECT id, raw_value FROM measurement WHERE experiment_id=?", (old_e["id"],)):
+                m_old_id = int(m_old["id"])
+                mr = dict(meas_rf.get(str(m_old_id), meas_rf.get(m_old_id, {}))) if meas_rf else {}
+                if rf.get("measurement_id") is not None and int(rf["measurement_id"]) == m_old_id:
+                    for k in ("raw_value", "raw_unit"):
+                        if k in rf and rf[k] is not None:
+                            mr[k] = rf[k]
+                if mr.get("raw_value") is not None and str(mr["raw_value"]) != str(m_old["raw_value"]):
+                    insert_row(conn, "revision_history", {
+                        "entity_type": "measurement", "entity_id": meas_map[m_old_id],
+                        "previous_entity_id": m_old_id, "revision_no": int(next_no), "field_name": "raw_value",
+                        "raw_value": m_old["raw_value"], "normalized_value": m_old["raw_value"],
+                        "revised_value": str(mr["raw_value"]), "change_basis": reason or "manual reviewer correction",
+                        "created_at": now,
+                    })
         return new_rev_id
 
     def _strand_evidence_key(self, conn: sqlite3.Connection, strand_id: int) -> str | None:

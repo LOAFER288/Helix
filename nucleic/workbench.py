@@ -197,6 +197,14 @@ def render_database_workbench() -> None:
     if st.session_state.get("n_export_result"):
         res = st.session_state["n_export_result"]
         st.success(f"已生成 {res['row_count']} 行，SHA-256 {res['sha256'][:16]}…")
+        if res.get("audit_warnings"):
+            st.warning(f"导出存在 {len(res['audit_warnings'])} 条修饰/方向可靠性告警：方向不可靠的 3'→5' 派生列已留空、"
+                       "原始修饰记法保留，QC 已写入数据库 qc_issue，完整明细见导出报告 JSON。")
+            st.dataframe(res["audit_warnings"][:50], width="stretch", hide_index=True)
+        gate_rep = res.get("gate_report") or {}
+        if gate_rep.get("excluded_by_gate"):
+            st.caption(f"证据准入闸门排除了 {gate_rep['excluded_by_gate']} 个修订（明细见 {res.get('export_report_path')}）")
+        st.caption(f"导出报告 JSON：{res.get('export_report_path')}")
         st.download_button("下载 TSV", data=Path(res["path"]).read_bytes(),
                            file_name=Path(res["path"]).name, key="n_exp_dl")
 
@@ -484,7 +492,15 @@ def render_review_workbench() -> None:
             ) ORDER BY CASE WHEN q.severity='blocker' THEN 0 ELSE 1 END, q.id
         """, (rec["revision_id"], rec["revision_id"], rec["revision_id"]))]
     if open_qcs:
+        dir_warns = [q for q in open_qcs if q["rule_id"] == "DIRECTION_CONVERSION_UNRELIABLE"]
+        unparsed_warns = [q for q in open_qcs if q["rule_id"] == "UNPARSED_MODIFICATION_PRESERVED"]
         st.caption(f"本修订关联的打开态 QC 共 {len(open_qcs)} 条（blocker 会拦截正式审核；warning 如未识别修饰保留提示需人工知悉）")
+        if dir_warns:
+            st.warning(f"有 {len(dir_warns)} 条 DIRECTION_CONVERSION_UNRELIABLE：反义修饰记法无法可靠转换 3'→5' 方向。"
+                       "导出时 Modifications_AntiSense_strand_3_5 将留空、原始修饰列保留原文；训练导出排除该链。"
+                       "注意：解除 QC 也不会让不可靠转换变为可靠，只有修正修饰记法解析才会生成 3'→5' 值。")
+        if unparsed_warns:
+            st.warning(f"有 {len(unparsed_warns)} 条 UNPARSED_MODIFICATION_PRESERVED：含未识别修饰 token，原文已保留，请人工核对。")
         st.dataframe(open_qcs, width="stretch", hide_index=True)
         qc_reason = st.text_input("QC 核对解除理由（必填，写入审核事件）", key="n_qc_resolve_reason")
         if st.button("核对原件后解除本修订 open QC（保留原记录）", key="n_qc_resolve_btn"):
