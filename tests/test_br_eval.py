@@ -44,19 +44,25 @@ class TestBrEval(unittest.TestCase):
         self.assertEqual(r["strand_role_accuracy"], 1.0)
         self.assertEqual(r["table_detection"], UNESTIMABLE)
 
-    def test_aggregate_micro_macro_and_unestimable(self):
+    def test_aggregate_micro_macro_and_strict_isolation(self):
         e1 = evaluate_patent(
             {"metadata": {"publication_number": "P1"},
              "sequences": [{"raw_sequence": "AGCAA", "role": "antisense", "compound_name": "D1"}]},
             {"publication": "P1", "sequences": [{"sequence": "AGCAA", "role": "antisense", "compound_name": "D1"}]},
             runtime_s=2.0)
-        e2 = evaluate_patent({"metadata": {"publication_number": "P2"}, "sequences": []}, None, runtime_s=3.0)
+        e2 = evaluate_patent(
+            {"metadata": {"publication_number": "P2"}, "sequences": []},
+            {"publication": "P2", "sequences": []}, runtime_s=3.0)
         agg = aggregate([e1, e2])
-        self.assertEqual(agg["patents"], 2)
+        self.assertEqual(agg["groups"][0]["patents"], 2)
         self.assertEqual(agg["micro"]["sequence"]["all_candidates"]["recall"], 1.0)
         self.assertEqual(agg["runtime_total_s"], 5.0)
         self.assertEqual(agg["runtime_mean_s"], 2.5)
         self.assertIn("sequence.all_candidates.f1", agg["macro"])
+        # v0.8.1 严格隔离：有参考与无参考不得静默混合
+        e3 = evaluate_patent({"metadata": {"publication_number": "P3"}, "sequences": []}, None)
+        with self.assertRaises(ValueError):
+            aggregate([e1, e3])
 
 
 if __name__ == "__main__":
