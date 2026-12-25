@@ -300,8 +300,21 @@ def evaluate_patent(extraction: dict[str, Any], reference: dict[str, Any] | None
     scope_type = result["reference_scope"]
     if scope_type not in REFERENCE_SCOPES:
         raise ValueError(f"invalid reference_scope: {scope_type}")
+    scope_manifest = reference.get("reference_scope_manifest") if isinstance(
+        reference.get("reference_scope_manifest"), dict) else {}
     complete = bool(reference.get("reference_complete")) or scope_type in ("complete_manual", "scoped_complete")
+    if scope_manifest and "reference_complete" in scope_manifest:
+        # v0.8.2 参考范围清单由实际标注覆盖决定，禁止以声明覆盖
+        complete = bool(scope_manifest["reference_complete"])
+        if scope_type in ("complete_manual", "scoped_complete") and not complete:
+            result["reference_scope"] = scope_manifest.get("derived_reference_scope", "partially_verified")
+            result["scope_override_rejected"] = True
     declared_scope = reference.get("scope") if isinstance(reference.get("scope"), dict) else {}
+    coverage_gap = sum(
+        max(0, int(it.get("valid_record_count") or 0) - int(it.get("annotated_record_count") or 0))
+        for it in (scope_manifest.get("tables") or [])
+        if isinstance(it.get("valid_record_count"), int) and isinstance(it.get("annotated_record_count"), int)
+    )
     ref_records = _records_of(reference, _pub(reference) or pub, is_reference=True)
     match = match_records(pred_records, ref_records)
     matched = match["matched"]
@@ -408,6 +421,21 @@ def evaluate_patent(extraction: dict[str, Any], reference: dict[str, Any] | None
     rec_eval = evaluate_records(pred_records, ref_records, match_result=match,
                                 reference_complete=complete, numeric_tolerance=numeric_tolerance)
     result["complete_record"] = rec_eval
+    if coverage_gap:
+        # 部分标注表格不能估计完整表格/整篇专利召回率；不得用已标注 10 条冒充 100 条的分母
+        for key in ("all_candidates", "sirna_like"):
+            d = result["sequence"].setdefault(key, {})
+            if isinstance(d.get("recall"), (int, float)):
+                d["recall"] = UNESTIMABLE
+                d["f1"] = UNESTIMABLE
+            d["full_table_recall_estimable"] = False
+            d["reference_coverage_gap"] = coverage_gap
+        cr = result["complete_record"].get("complete_scientific_record", {}).get("prf", {})
+        if isinstance(cr.get("recall"), (int, float)):
+            cr["recall"] = UNESTIMABLE
+            cr["f1"] = UNESTIMABLE
+        result["complete_record"]["scope_coverage_gap"] = coverage_gap
+        result["reference_coverage_gap"] = coverage_gap
     role_den = role_ok = 0
     for pair in rec_eval["per_pair"]:
         for role_field in ("sense_role", "antisense_role"):
@@ -418,11 +446,13 @@ def evaluate_patent(extraction: dict[str, Any], reference: dict[str, Any] | None
     result["strand_role_accuracy"] = safe_div(role_ok, role_den)
     result["direction_accuracy"] = rec_eval["single_field"].get("direction", {}).get("accuracy", UNESTIMABLE)
     result["compound_assignment_accuracy"] = rec_eval["single_field"].get("compound_id", {}).get("accuracy", UNESTIMABLE)
+    exp_joint = rec_eval["field_level_results"].get("experiment_measurement", {})
+    exp_den = exp_joint.get("denominator", 0)
     result["experiment_condition_accuracy"] = {
         "cell_line_raw": rec_eval["single_field"].get("cell_line_raw", {}).get("accuracy", UNESTIMABLE),
         "concentration_raw": rec_eval["single_field"].get("concentration_raw", {}).get("accuracy", UNESTIMABLE),
         "time_raw": rec_eval["single_field"].get("time_raw", {}).get("accuracy", UNESTIMABLE),
-        "joint": rec_eval["field_level_results"].get("experiment_measurement", {}).get("strict_match_rate", UNESTIMABLE),
+        "joint": safe_div(exp_joint.get("correct", 0), exp_den) if exp_den else UNESTIMABLE,
     }
     result["measurement_value_accuracy"] = rec_eval["single_field"].get("raw_value", {}).get("accuracy", UNESTIMABLE)
     result["measurement_unit_accuracy"] = rec_eval["single_field"].get("raw_unit", {}).get("accuracy", UNESTIMABLE)
@@ -440,11 +470,24 @@ def evaluate_patent(extraction: dict[str, Any], reference: dict[str, Any] | None
                                       "precision": UNESTIMABLE, "recall": UNESTIMABLE, "f1": UNESTIMABLE}
     record_assoc = rec_eval["association"]["prf"] if complete else {
         **rec_eval["association"]["prf"], "precision": UNESTIMABLE, "f1": UNESTIMABLE}
+    # 跨表格关系必须真实评价关系本身，禁止以字段级证据准确率替代
+    ref_relation_rows = reference.get("relations") or []
+    cross_table_rel = prf(len(rel_pred & rel_gold), len(rel_pred - rel_gold), len(rel_gold - rel_pred)) \
+        if ref_relation_rows else None
+    if cross_table_rel is not None:
+        cross_table_acc = cross_table_rel["f1"]
+        if not complete:
+            cross_table_rel = {**cross_table_rel, "precision": UNESTIMABLE, "f1": UNESTIMABLE}
+            cross_table_acc = UNESTIMABLE
+    else:
+        cross_table_acc = UNESTIMABLE
     result["association"] = {
         "sequence_experiment_prf": record_assoc if rec_eval["association"]["strict_match_denominator"] else legacy_rel,
         "legacy_relation_set_prf": legacy_rel,
-        "cross_table_association_accuracy": rec_eval["single_field"].get("field_evidence", {}).get("accuracy", UNESTIMABLE),
+        "cross_table_relation_prf": cross_table_rel,
+        "cross_table_association_accuracy": cross_table_acc,
         "experiment_condition_accuracy": result["experiment_condition_accuracy"]["joint"],
+        "policy": "cross_table_relation_not_field_evidence_proxy",
     }
     result["estimable_metrics"], result["unestimable_metrics"] = _metric_availability(result)
     return result
