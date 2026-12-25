@@ -2,7 +2,26 @@
 
 每个后续子阶段的交付和测试见 [ROADMAP](ROADMAP.md)。本文件记录当前验收项及下一次批准所需输入。
 
-## B-Research（v0.8.0 开发检查点，2026-12-24）
+## B-Research Recovery / BR-R（v0.8.1 开发检查点，2026-12-25）
+
+负责人对 `v0.8.0` 初步独立验收决定：批准保留为开发检查点；不批准 B-Research 正式结项；不批准进入里程碑 C；批准启动 BR-R 专项整改，仅执行 BR-R0 与 BR-R1。
+
+- [x] 开工基线复跑：Git `5486abc`、工作区干净、375/375、历史 RAG 46/50、v0.7.3 真实性回归通过；冻结旧评测器副本 `evaluation/brr/br_eval_v080_legacy.py` 保留错误指标作历史诊断证据。
+- [x] BR-R0.1 独立身份匹配 `identity-v0.8.1`（`nucleic/br_eval_identity.py`）：按公开号、人工标注 ID、化合物编号及作用域、SEQ ID、表格行列坐标与原文证据位置分层匹配，禁止读取待评价字段值，一对一匹配、多对多显式 `ambiguous`、未配对 `unresolved`。
+- [x] BR-R0.2 真实 CER 与序列准确率（`levenshtein_breakdown` / `sequence_cer`）：`AUGCUAGC`→`AUGCUGGC` 实测 0.125；原始与规范化碱基序列分别报告，含替换/插入/删除、完全匹配、覆盖率、未匹配与歧义计数。
+- [x] BR-R0.3 完整科研记录评测 `record-eval-v0.8.1`（`nucleic/br_eval_record.py`）：17 字段、六类字段状态，区分 `missing_extraction` 与 `not_reported_in_source`，D1/88%/100 nM/HeLa/48 h 对 20%/999 nM/HepG2/99 h 对抗用例通过。
+- [x] BR-R0.4 化学修饰归属评测 `mod-eval-v0.8.1`（`nucleic/br_eval_modification.py`）：评测单位 `记录身份+链身份+坐标类型+位置+修饰类型`，区分核苷酸/连接/末端/偶联/无碱基/未知修饰，报告类别/位置/联合 P/R/F1 与完整修饰模式匹配率。
+- [x] BR-R0.5 部分参考集与参考等级隔离（`nucleic/br_eval.py`）：区分 `complete_manual`、`scoped_complete`、`partial_public_db`、`partially_verified`、`none`；额外候选分 `confirmed_error`、`unverified_candidate`、`reference_coverage_gap`、`confirmed_correct`；未核验候选不计 TP/FP，不可估计显式标注；`aggregate(strict=True)` 拒绝混合等级/范围/协议版本。
+- [x] BR-R0.6 有依据单位归一化 `norm-v0.8.1`（`nucleic/br_eval_normalize.py`）：100 nM ≡ 0.1 μM、48 h ≡ 2 days，剩余表达率与抑制率不可等价，保留原始值与规范化值，默认容差 0。
+- [x] BR-R0.7 表格身份与页面覆盖 `table-identity-v0.8.1`（`nucleic/br_eval_table.py`）：精确表格身份优先、同页 bbox IoU 一对一贪心匹配（阈值 0.5），`compute_coverage()` 真实计算扫描/解析/OCR 候选/已 OCR/结构恢复/已提取/跳过/失败/截断数量，标注 `parse_not_equal_extract=True`。
+- [x] BR-R0.8/0.9 分层聚合与独立评测器验证：26 项手算用例 + 6 项旧格式 P0 复现（`evaluation/brr/cases.py`、`run_brr_comparison.py`），18 项 `tests/test_brr_evaluator.py`；旧版/新版对照 `output/brr_work/brr_legacy_vs_new.json`（`cases=26 legacy_cases=6 failed=0 isolation=True`）。
+- [x] BR-R1 独立人工金标准建设准备：保留 21 篇样本池与历史划分、原冻结 5 篇转为历史诊断集；17 张真实原件证据（16 PNG + 1 出版方 HTML 切片，禁止生成式重建）与清单；13 表全文本盲法工作簿 `../output/Helix_BR-R人工金标准建设工作簿_v0.8.1.xlsx`（80 条任务 A 候选、17 张任务 B 表格、170 空白标注行、人工列全空）；`nucleic/brr_gold_standard.py` 导入校验/冻结/哈希复现（6 项测试）；AB/BA 人工效率对照协议与空表（统计「不可估计」）。
+- [x] 最终工程与安全回归：全量 399/399、历史 RAG 46/50、v0.7.3 真实样本可靠性回归通过、Excel/TSV 读回正常、付费 API 0 元、云端生产未改；文档、标签 `v0.8.1` 与 prerelease 同步完成。
+- [ ] 待负责人独立验收；**真实 A 级独立人工金标准仍为 0 条，全部真实专利 A 级指标「不可估计」**。
+- [ ] 待独立科研人员完成任务 A（80 条候选核验）、任务 B（17 张原始表格完整标注）、双链/修饰/条件/测量/跨表关系/歧义与仲裁表填写，冻结 A 级金标准并实测人工效率；本轮禁止开发 Agent 代填。
+- [ ] 未进入 BR-R2～BR-R5、未进入里程碑 C、未改云端生产、未调用付费 API。
+
+## B-Research（v0.8.0 开发检查点，历史交付状态，2026-12-24）
 
 - [x] BR-0：v0.7.3 收尾验证（354/354、RAG 46/50、真实库可靠性脚本）、6 篇基线冻结、3 项补充对抗测试。
 - [x] BR-1：FENNEC/CMsiRNAdb/SilOracle/文档解析技术调研与 CN112020556A、WO2023003922A1 分层失败诊断；明确 CN112020556A 转为历史诊断/开发集。
