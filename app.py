@@ -282,6 +282,9 @@ def _require_password() -> bool:
         with left:
             ui_style.login_art()
         with right, st.container(key="login_content"):
+            with st.container(horizontal=True, horizontal_alignment="distribute", vertical_alignment="center"):
+                st.html('<span class="status-chip plain" title="主题偏好">界面主题</span>')
+                ui_style.theme_switch()
             st.subheader("访问验证", anchor=False)
             if missing or invalid_admin:
                 if missing:
@@ -349,19 +352,19 @@ def _bar_chart(
         labels = [label for label, _ in pairs]
         values = [count for _, count in pairs]
         total = sum(values)
-        palette = ["#00685E", "#008778", "#21A493", "#57BFAF", "#8CCFC5"]
-        colors = [palette[min(i, len(palette) - 1)] for i in range(len(labels))] if semantic else "#008777"
+        palette = ["#174C47", "#277565", "#328B78", "#5CA894", "#8DC5B6"]
+        colors = [palette[min(i, len(palette) - 1)] for i in range(len(labels))] if semantic else "#328B78"
         figure = go.Figure(go.Bar(
             y=labels, x=values, orientation="h", marker_color=colors,
             text=values, textposition="outside", cliponaxis=False, constraintext="none",
-            textfont=dict(color="#153C3A", size=12), width=min(.52, .065 * len(labels)),
+            textfont=dict(size=12), width=min(.52, .065 * len(labels)),
             customdata=[count / total if total else 0 for count in values],
             hovertemplate="<b>%{y}</b><br>" + y_title + " %{x} · %{customdata:.1%}<extra></extra>",
         ))
         figure.update_layout(
             height=max(252, 24 * len(labels) + 12), margin=dict(l=0, r=36, t=4, b=4),
-            showlegend=False, plot_bgcolor="white", paper_bgcolor="white",
-            font=dict(family="Segoe UI, Microsoft YaHei, sans-serif", color="#405E59"),
+            showlegend=False, plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)",
+            font=dict(family="Nucleo, Segoe UI, Microsoft YaHei, sans-serif"),
             barcornerradius=5,
             xaxis=dict(visible=False, fixedrange=True, range=[0, max(values) or 1]),
             yaxis=dict(type="category", autorange="reversed", automargin=True, fixedrange=True,
@@ -870,9 +873,11 @@ def render_logs_tab(db_path: Optional[str]) -> None:
 
 def main() -> None:
     st.set_page_config(
-        page_title="Helix · 小核酸研究台",
-        page_icon="🧬",
+        page_title="Nucleo · 核酸科研智能工作台",
+        page_icon=str(REPO_ROOT / "assets" / "nucleo" / "favicon-a.svg"),
         layout="wide",
+        initial_sidebar_state="collapsed",
+        menu_items={"About": "Nucleo · 核酸科研智能工作台（Nucleic Acid Research Intelligence）\n\nFrom evidence to discovery."},
     )
     ui_style.apply_theme()
     if not _require_password():
@@ -881,6 +886,8 @@ def main() -> None:
     with st.container(key="topbar", horizontal=True, horizontal_alignment="distribute",
                       vertical_alignment="center", wrap=False):
         ui_style.brand()
+        ui_style.theme_switch()
+        st.html('<span class="status-chip" title="当前工作区状态">本地工作区</span>')
         if role == "demo":
             st.caption("本机免密码演示")
         else:
@@ -899,7 +906,10 @@ def main() -> None:
         labels += ["小核酸数据库", "专利提取工作台", "人工审核工作台"]
     if show_br_batch:
         labels += ["BR批量提取"]
-    tab_qa, tab_pipeline, tab_trials, *extra = st.tabs(labels + (["系统日志"] if is_admin else []))
+    all_labels = labels + (["系统日志"] if is_admin else [])
+    ui_style.sidebar_nav(all_labels)
+    ui_style.breadcrumb()
+    tab_qa, tab_pipeline, tab_trials, *extra = st.tabs(all_labels)
     with tab_qa:
         from literature.workspace import render
         if not render(db_path):
