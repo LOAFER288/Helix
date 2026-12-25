@@ -2,7 +2,20 @@
 
 每个后续子阶段的交付和测试见 [ROADMAP](ROADMAP.md)。本文件记录当前验收项及下一次批准所需输入。
 
-## B-Research Recovery / BR-R（v0.8.1 开发检查点，2026-12-25）
+## Gold Standard Pipeline & Independent Annotation Checkpoint / BR-R0.10 + BR-R1.5～1.7（v0.8.2，2026-12-25）
+
+负责人对 `v0.8.1` 独立源码审查决定：保留 `v0.8.1` 为有效开发检查点，BR-R0/R1 暂不正式结项，批准 `v0.8.2` 专项修补；不做 OCR/表格识别/关系提取算法升级，不进里程碑 C；允许独立 AI 标注与多来源交叉验证构建开发参考集，但严禁冒充人工金标准（真实 A 级仍为 0，不再作为算法开发绝对阻塞，但仍是正式科研性能认证阻塞条件）。
+
+- [x] 开工基线复跑：Git `b4d7859`、工作区干净、399/399、RAG 46/50、v0.7.3 真实性回归通过；建立本轮任务清单。
+- [x] BR-R0.10 先复现后修复：冻结旧版 `evaluation/brr/brr_gold_standard_v081_legacy.py`，`run_brr082_repro.py` 复现四项 P0 与两项 P1（7/7）；以 `nucleic/brr_gold_pipeline.py` 实现不可变冻结（原子写入、并发锁、三方哈希、幂等/冲突/修订父版本、异常恢复、版本名校验）、记录级标注状态与 A1/A2/C1 准入、13 分表完整消费并转换到评测器、父子一对多与静态目录/证据哈希校验、参考范围清单由实际覆盖决定；同步修复 `nucleic/br_eval.py` 四处潜在虚高（范围覆盖、coverage gap 分母、条件 joint 类型、跨表格关系真实 P/R/F1）。17 项流水线测试通过。
+- [x] BR-R1.5 独立 AI 标注支持：A1/A2/B/C1/C2/D 正交等级与盲法核验（`brr_reference_grades.py`）、字段级交叉验证（`brr_field_verification.py`，互补仅辅助、指标隔离、不自动纠错）、17 类差异分析与人工仲裁队列（`brr_diff_arbitration.py`）、随机/分层/风险导向/疑难仲裁抽查策略（`brr_human_sampling.py`，确认不扩展、不虚构人工结果）。10 项支持测试通过。
+- [x] BR-R1.6 独立 ChatGPT 标注任务包：17 张原件证据逐张核查通过，Batch01 选 5 个开发集代表表格（CN107365771B T2/T4、CN112020556A p212、WO2023003922A1 p396、US20240309370A1 desc_t14），4 张 PDF 另做 400 DPI 表格区域局部渲染；交付 `../output/Helix_Independent_Annotation_Batch01_v0.8.2/`、`Helix_Independent_Annotation_Workbook_v0.8.2.xlsx`、`Helix_Annotation_Schema_v0.8.2.json`、`ANNOTATION_PROMPT.md`；盲法核验通过且不含系统侧预测，Excel/JSON 规范化内容哈希一致。5 项兼容测试通过。
+- [x] BR-R1.7 端到端闭环：`evaluation/brr/brr2_e2e_validation.py` 合成工作簿 + 手算预期 **13/13 通过**，覆盖 Excel/JSON 到最终评测指标、父子与证据验证、等级判定、不可变冻结、重新加载、参考结构转换、身份匹配、CER/P/R/F1/完整记录、差异分析与仲裁队列；复核新版评测器无指标虚高。
+- [x] 10 份 BRR 文档与 23 问逐项验收报告（每项附源码/测试/日志/证据依据）；同步 HANDOFF、ROADMAP、开发日志、版本记录；最终回归 **431/431**、RAG **46/50**、v0.7.3 回归通过、BR-R0 对照 26+6 failed=0、Excel/TSV/JSON 读回正常、付费 API 0 元、云端未改。
+- [ ] 待负责人独立验收；下载第一批独立标注任务包并交由独立 ChatGPT 会话完成标注；**真实 A1/A2/C1/C2 参考数据均为 0 条，真实专利科研指标「不可估计」**。
+- [ ] 后续准入：BR-R2 须在 v0.8.2 评测闭环通过验收并取得第一批独立 AI C1 参考数据后方可申请；BR-R3 使用独立参考评价关系提取；BR-R4 需批准后方可真实大模型辅助；BR-R5 必须使用未参与开发的新独立留出集且 C1 不得替代最终人工确认；里程碑 C 未批准。
+
+## B-Research Recovery / BR-R（v0.8.1 开发检查点，历史交付状态，2026-12-25）
 
 负责人对 `v0.8.0` 初步独立验收决定：批准保留为开发检查点；不批准 B-Research 正式结项；不批准进入里程碑 C；批准启动 BR-R 专项整改，仅执行 BR-R0 与 BR-R1。
 
