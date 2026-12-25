@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" width="40" height="40" role="img" aria-label="Nucleo · 知识核心 · mono">
+<title>Nucleo · 知识核心 · mono</title>
+<g fill="currentColor">
+<rect x="7.5" y="7.5" width="7.5" height="7.5" rx="1.6"/>
+<rect x="25" y="7.5" width="7.5" height="7.5" rx="1.6" opacity=".48"/>
+<rect x="7.5" y="25" width="7.5" height="7.5" rx="1.6" opacity=".48"/>
+<rect x="25" y="25" width="7.5" height="7.5" rx="1.6"/>
+</g>
+<path d="M15 11.25h10M20 15v10M15 28.75h10" fill="none" stroke="currentColor" stroke-width="1.5" opacity=".55" stroke-linecap="round"/>
+<path d="M20 16.4 23.6 20 20 23.6 16.4 20Z" fill="currentColor"/>
+</svg>
