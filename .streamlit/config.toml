@@ -1,11 +1,11 @@
 [theme]
-base = "light"
-primaryColor = "#00796c"
-backgroundColor = "#ffffff"
-secondaryBackgroundColor = "#f2f6f6"
-textColor = "#163334"
+# 不锁定 base，默认浅色由 Nucleo 主题引导脚本提供。
+primaryColor = "#174C47"
+backgroundColor = "#F7F8F6"
+secondaryBackgroundColor = "#F1F4F1"
+textColor = "#202B29"
 font = "sans serif"
-borderColor = "#dce7e6"
+borderColor = "#DFE5E1"
 showWidgetBorder = true
 baseRadius = "0.65rem"
 
