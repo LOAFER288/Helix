@@ -840,7 +840,7 @@ def import_annotation(xlsx_path: str | Path | None = None, *, output_dir: str | 
             raise FrozenVersionConflict(
                 f"版本 {version} 已冻结且内容不同（existing={existing.get('content_hash')} new={content_hash}），"
                 "必须生成新版本并提供 parent_version 与 revision_reason")
-        existing_versions = [p.name for p in output_dir.glob("*/manifest.json")
+        existing_versions = [p.parent.name for p in output_dir.glob("*/manifest.json")
                              if p.parent.name != version and _VERSION_RE.fullmatch(p.parent.name)]
         if existing_versions and not parent_version and not new_lineage:
             raise ValueError(
