@@ -10,7 +10,7 @@ import re
 from typing import Any
 
 from nucleic.brr_gold_pipeline import FIELD_VERIFICATION_STATES
-from nucleic.br_eval_normalize import equivalent_concentration, equivalent_time
+from nucleic.br_eval_normalize import normalize_concentration, normalize_time
 
 VERIFICATION_PROTOCOL = "brr-field-verification-v0.8.2"
 _LEGAL_BASES = set("ACGUTNacgun")
@@ -100,9 +100,11 @@ def verify_condition_and_measurement(condition: dict[str, Any], measurement: dic
     unit = _s(measurement.get("raw_unit"))
     issues = []
     supported = sum(1 for v in (conc, time, val, metric) if v and source_text and v in source_text)
-    if conc and equivalent_concentration(conc, conc)["status"] == "not_convertible":
+    conc_norm = normalize_concentration(conc) if conc else None
+    time_norm = normalize_time(time) if time else None
+    if conc_norm and conc_norm["status"] == "not_convertible":
         issues.append(f"concentration not convertible: {conc}")
-    if time and equivalent_time(time, time)["status"] == "not_convertible":
+    if time_norm and time_norm["status"] == "not_convertible":
         issues.append(f"time not convertible: {time}")
     if metric not in ("inhibition_pct", "remaining_expression_pct", "ic50_nM", "unknown_metric", ""):
         issues.append(f"unrecognized metric type: {metric}")
@@ -111,8 +113,8 @@ def verify_condition_and_measurement(condition: dict[str, Any], measurement: dic
     state = "source_supported" if supported >= 2 and not issues else \
             ("ambiguous" if issues else ("structurally_valid" if val else "unverified"))
     return {"field": "condition_measurement", "verification_status": state,
-            "concentration_normalized": equivalent_concentration(conc, conc) if conc else None,
-            "time_normalized": equivalent_time(time, time) if time else None,
+            "concentration_normalized": conc_norm,
+            "time_normalized": time_norm,
             "metric_type": metric, "raw_value": val, "raw_unit": unit,
             "source_supported_values": supported, "issues": issues,
             "metric_isolation": "remaining_expression_pct_never_equated_to_inhibition_pct",

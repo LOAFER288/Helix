@@ -75,8 +75,10 @@ def analyze_differences(extraction: dict[str, Any], reference: dict[str, Any]) -
     preds = [dict(r) for r in (extraction.get("records") or []) if isinstance(r, dict)]
     refs = [dict(r) for r in (reference.get("records") or []) if isinstance(r, dict)]
     for i, r in enumerate(preds):
+        r.setdefault("publication", pub)
         r["__index__"] = i
     for i, r in enumerate(refs):
+        r.setdefault("publication", pub)
         r["__index__"] = i
     match = match_records(preds, refs)
     items: list[dict[str, Any]] = []
