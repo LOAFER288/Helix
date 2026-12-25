@@ -1,0 +1,448 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-nucleo-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nucleo · 核酸科研智能工作台（高保真原型）</title>
+<link rel="icon" type="image/svg+xml" href="../assets/favicon-a.svg">
+<link rel="stylesheet" href="nucleo-tokens.css">
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:var(--n-bg);color:var(--n-text-primary);font-family:var(--n-font-sans);font-size:14px;line-height:1.6;-webkit-font-smoothing:antialiased}
+button,input,select{font-family:inherit;font-size:inherit}
+button{cursor:pointer}
+.mono{font-family:var(--n-font-mono)}
+.app{display:flex;min-height:100vh}
+/* Sidebar */
+.sidebar{width:var(--n-sidebar-w);flex:none;background:var(--n-surface);border-right:1px solid var(--n-border);display:flex;flex-direction:column;position:sticky;top:0;height:100vh;transition:width var(--n-motion-normal)}
+.sidebar.collapsed{width:var(--n-sidebar-w-collapsed)}
+.sb-brand{display:flex;align-items:center;gap:10px;height:64px;padding:0 16px;border-bottom:1px solid var(--n-border)}
+.sb-brand img{width:32px;height:32px;flex:none}
+.sb-brand .btxt{min-width:0}
+.sb-brand b{display:block;font-size:17px;letter-spacing:-.5px;line-height:1.2}
+.sb-brand small{display:block;font-size:11px;color:var(--n-text-secondary);white-space:nowrap}
+.sidebar.collapsed .sb-brand{justify-content:center;padding:0}
+.sidebar.collapsed .btxt,.sidebar.collapsed .navgroup,.sidebar.collapsed .navlabel,.sidebar.collapsed .sb-foot-txt{display:none}
+.sb-nav{flex:1;overflow-y:auto;padding:12px 8px}
+.navgroup{font-size:10.5px;font-weight:700;letter-spacing:1.2px;color:var(--n-text-secondary);text-transform:uppercase;padding:12px 10px 6px}
+.navitem{display:flex;align-items:center;gap:10px;width:100%;border:0;background:transparent;color:var(--n-text-secondary);padding:8px 10px;border-radius:var(--n-radius-sm);text-align:left;font-size:13px;white-space:nowrap}
+.navitem .ic{width:18px;text-align:center;font-size:15px;flex:none}
+.navitem:hover{background:var(--n-surface-subtle);color:var(--n-text-primary)}
+.navitem.active{background:var(--n-selected);color:var(--n-brand-primary);font-weight:600}
+.sidebar.collapsed .navitem{justify-content:center;padding:9px 0}
+.sb-foot{border-top:1px solid var(--n-border);padding:10px 12px;display:flex;align-items:center;gap:8px}
+.sidebar.collapsed .sb-foot{justify-content:center;padding:10px 0}
+.sb-foot .dot{width:7px;height:7px;border-radius:50%;background:var(--n-sem-success-fg);flex:none}
+.sb-foot-txt{font-size:11.5px;color:var(--n-text-secondary)}
+/* Main */
+.main{flex:1;min-width:0;display:flex;flex-direction:column}
+.topbar{height:64px;background:var(--n-surface);border-bottom:1px solid var(--n-border);display:flex;align-items:center;justify-content:space-between;gap:12px;padding:0 24px;position:sticky;top:0;z-index:5}
+.crumb{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--n-text-secondary);min-width:0}
+.crumb b{color:var(--n-text-primary);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tools{display:flex;align-items:center;gap:8px;flex:none}
+.seg{display:inline-flex;border:1px solid var(--n-border);background:var(--n-surface-subtle);border-radius:var(--n-radius-sm);padding:2px}
+.seg button{border:0;background:transparent;color:var(--n-text-secondary);padding:5px 9px;border-radius:4px;font-size:12px}
+.seg button[aria-pressed="true"]{background:var(--n-surface);color:var(--n-brand-primary);font-weight:600;box-shadow:var(--n-shadow-sm)}
+.btn{border:1px solid var(--n-border);background:var(--n-surface);color:var(--n-text-primary);border-radius:var(--n-radius-sm);padding:7px 12px;font-size:13px;font-weight:500;transition:background var(--n-motion-fast)}
+.btn:hover{border-color:var(--n-border-strong);background:var(--n-surface-subtle)}
+.btn.primary{background:var(--n-brand-primary);border-color:var(--n-brand-primary);color:var(--n-on-primary);font-weight:600}
+.btn.primary:hover{opacity:.92}
+.btn:focus-visible,.navitem:focus-visible,.seg button:focus-visible{outline:2px solid var(--n-focus-ring);outline-offset:2px}
+.demo-badge{font-size:10.5px;font-weight:700;letter-spacing:.8px;color:var(--n-sem-pending-fg);background:var(--n-sem-pending-bg);border:1px solid var(--n-border);padding:3px 7px;border-radius:4px;white-space:nowrap}
+.content{padding:24px;max-width:1440px;width:100%;margin:0 auto}
+.screen{display:none}
+.screen.active{display:block}
+.pagehead{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:20px;flex-wrap:wrap}
+.pagehead h1{margin:0;font-size:24px;letter-spacing:-.5px;line-height:1.3}
+.pagehead p{margin:4px 0 0;color:var(--n-text-secondary);font-size:13px}
+.card{background:var(--n-surface);border:1px solid var(--n-border);border-radius:var(--n-radius-lg);padding:18px;box-shadow:var(--n-shadow-sm)}
+.card h2,.card h3{margin:0 0 12px;font-size:14px;font-weight:600}
+.card .sub{color:var(--n-text-secondary);font-size:12px;margin:-6px 0 12px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+.grid4{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
+.stack{display:flex;flex-direction:column;gap:16px}
+.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+/* Metrics & KPI */
+.metric{border:1px solid var(--n-border);background:var(--n-surface);border-radius:var(--n-radius-md);padding:14px 16px}
+.metric .l{font-size:12px;color:var(--n-text-secondary)}
+.metric .v{font-size:26px;font-weight:650;letter-spacing:-.6px;font-variant-numeric:tabular-nums;line-height:1.3;margin-top:2px}
+.metric .u{font-size:12px;color:var(--n-text-secondary);font-weight:400;margin-left:4px}
+.metric .src{font-size:11px;color:var(--n-text-secondary);margin-top:4px}
+/* Status */
+.st{display:inline-flex;align-items:center;gap:5px;padding:3px 8px;border-radius:5px;font-size:11.5px;font-weight:600;white-space:nowrap}
+.st.ok{background:var(--n-sem-success-bg);color:var(--n-sem-success-fg)}
+.st.warn{background:var(--n-sem-warning-bg);color:var(--n-sem-warning-fg)}
+.st.err{background:var(--n-sem-error-bg);color:var(--n-sem-error-fg)}
+.st.info{background:var(--n-sem-info-bg);color:var(--n-sem-info-fg)}
+.st.pending{background:var(--n-sem-pending-bg);color:var(--n-sem-pending-fg)}
+.st.unknown{background:var(--n-sem-unknown-bg);color:var(--n-sem-unknown-fg)}
+.st.unverified{background:var(--n-sem-unverified-bg);color:var(--n-sem-unverified-fg)}
+.st.disabled{background:var(--n-sem-disabled-bg);color:var(--n-sem-disabled-fg)}
+/* Forms & tables */
+label{font-size:12px;color:var(--n-text-secondary);display:block;margin-bottom:5px}
+.input,select.input{width:100%;min-height:36px;border:1px solid var(--n-border);border-radius:var(--n-radius-sm);background:var(--n-surface);color:var(--n-text-primary);padding:7px 10px}
+.input:focus{outline:2px solid var(--n-focus-ring);outline-offset:1px;border-color:var(--n-brand-accent)}
+.filters{display:grid;grid-template-columns:2fr 1fr 1fr auto;gap:10px;align-items:end}
+.tablewrap{overflow:auto;border:1px solid var(--n-border);border-radius:var(--n-radius-md);max-height:340px}
+table{border-collapse:separate;border-spacing:0;width:100%;font-size:12.5px}
+th{position:sticky;top:0;z-index:1;background:var(--n-surface-subtle);color:var(--n-text-secondary);text-align:left;font-weight:600;padding:9px 11px;border-bottom:1px solid var(--n-border);white-space:nowrap}
+td{padding:9px 11px;border-bottom:1px solid var(--n-border);vertical-align:top;white-space:nowrap}
+td.wrap{white-space:normal;min-width:220px}
+tr:last-child td{border-bottom:0}
+tbody tr:hover{background:var(--n-selected)}
+.num{font-variant-numeric:tabular-nums;text-align:right}
+/* Answer & evidence */
+.chat{display:flex;flex-direction:column;gap:14px}
+.q{align-self:flex-end;max-width:78%;background:var(--n-selected);color:var(--n-text-primary);padding:10px 14px;border-radius:var(--n-radius-md);font-size:13.5px}
+.answer{border:1px solid var(--n-border);background:var(--n-surface);border-radius:var(--n-radius-md);padding:18px}
+.answer h3{margin:0 0 10px;font-size:15px}
+.answer p{margin:0 0 10px}
+.answer ul{margin:6px 0 12px;padding-left:20px}
+.answer li{margin:4px 0}
+.meta{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+.askbox{display:flex;gap:8px;align-items:center;border:1px solid var(--n-border-strong);border-radius:var(--n-radius-md);background:var(--n-surface);padding:8px 10px}
+.askbox input{flex:1;border:0;outline:0;background:transparent;color:var(--n-text-primary);min-height:32px}
+.cite{border-left:2px solid var(--n-brand-accent);background:var(--n-surface-subtle);padding:10px 12px;border-radius:0 var(--n-radius-sm) var(--n-radius-sm) 0;margin-top:8px;font-size:12.5px}
+.cite .ch{display:flex;align-items:center;gap:8px;margin-bottom:4px;flex-wrap:wrap}
+/* Split evidence view */
+.split{display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:start}
+.code{font-family:var(--n-font-mono);font-size:12px;background:var(--n-surface-subtle);border:1px solid var(--n-border);border-radius:var(--n-radius-sm);padding:12px;white-space:pre-wrap;word-break:break-all;color:var(--n-text-primary);margin:0}
+.watermark{font-size:11px;color:var(--n-text-secondary)}
+.seqline{font-family:var(--n-font-mono);font-size:13px;letter-spacing:.4px;background:var(--n-surface-subtle);border:1px solid var(--n-border);border-radius:var(--n-radius-sm);padding:12px;overflow-x:auto;white-space:pre}
+.kv{display:grid;grid-template-columns:130px 1fr;gap:6px 12px;font-size:13px}
+.kv .k{color:var(--n-text-secondary)}
+.kv .v{font-family:var(--n-font-mono);word-break:break-all}
+.empty,.loading,.errorbox{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:8px;padding:36px 20px;border:1px dashed var(--n-border-strong);border-radius:var(--n-radius-md);color:var(--n-text-secondary)}
+.errorbox{border-color:var(--n-sem-error-fg);background:var(--n-sem-error-bg);color:var(--n-sem-error-fg)}
+.skeleton{height:14px;border-radius:4px;background:linear-gradient(90deg,var(--n-surface-subtle),var(--n-border),var(--n-surface-subtle));background-size:200% 100%;animation:sk 1.4s ease infinite}
+@keyframes sk{0%{background-position:200% 0}100%{background-position:-200% 0}}
+.footer{margin-top:28px;border-top:1px solid var(--n-border);padding-top:14px;display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;font-size:11.5px;color:var(--n-text-secondary)}
+@media(max-width:1200px){.grid4{grid-template-columns:1fr 1fr}.grid3{grid-template-columns:1fr 1fr}}
+@media(max-width:1024px){.grid2,.grid3,.split{grid-template-columns:1fr}.tools .seg.concept{display:none}}
+@media(max-width:680px){.sidebar{position:fixed;z-index:20;box-shadow:var(--n-shadow-md);transform:translateX(-100%)}.sidebar.mobile-open{transform:translateX(0)}.topbar{padding:0 12px}.crumb span.hide-sm{display:none}.content{padding:14px}.grid4,.filters{grid-template-columns:1fr 1fr}.tools .seg:not(.concept){display:none}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar" id="sidebar" aria-label="Nucleo 主导航">
+    <div class="sb-brand">
+      <img id="sbLogo" src="../assets/logo-a-light.svg" alt="Nucleo">
+      <div class="btxt"><b>Nucleo</b><small>核酸科研智能工作台</small></div>
+    </div>
+    <nav class="sb-nav">
+      <div class="navgroup">工作区</div>
+      <button class="navitem active" data-screen="home" title="工作台首页"><span class="ic">▦</span><span>工作台首页</span></button>
+      <button class="navitem" data-screen="assistant" title="科研智能助手"><span class="ic">◇</span><span>科研智能助手</span></button>
+      <button class="navitem" data-screen="literature" title="文献知识库"><span class="ic">▤</span><span>文献知识库</span></button>
+      <div class="navgroup">数据与研究</div>
+      <button class="navitem" data-screen="patent" title="专利检索与解析"><span class="ic">⌕</span><span>专利检索与解析</span></button>
+      <button class="navitem" data-screen="extraction" title="专利数据提取"><span class="ic">◫</span><span>专利数据提取</span></button>
+      <button class="navitem" data-screen="review" title="科研数据审核"><span class="ic">✓</span><span>科研数据审核</span></button>
+      <button class="navitem" data-screen="sequence" title="序列与化学修饰"><span class="ic">⬡</span><span>序列与化学修饰</span></button>
+      <button class="navitem" data-screen="dataset" title="数据集管理"><span class="ic">▣</span><span>数据集管理</span></button>
+      <div class="navgroup">系统</div>
+      <button class="navitem" data-screen="settings" title="系统设置"><span class="ic">◐</span><span>系统设置</span></button>
+      <button class="navitem" data-screen="states" title="状态图鉴"><span class="ic">◌</span><span>状态图鉴</span></button>
+    </nav>
+    <div class="sb-foot" title="隔离基线库·付费 API 关闭">
+      <span class="dot"></span><span class="sb-foot-txt">系统就绪 · 离线</span>
+    </div>
+  </aside>
+
+  <div class="main">
+    <header class="topbar">
+      <div class="crumb">
+        <button class="btn" id="toggleNav" title="展开或收起侧边栏" aria-label="展开或收起侧边栏" style="padding:5px 8px">☰</button>
+        <span class="hide-sm">Nucleo</span><span>›</span><b id="crumbTitle">工作台首页</b>
+        <span class="demo-badge">DEMO / MOCK</span>
+      </div>
+      <div class="tools">
+        <div class="seg concept" role="group" aria-label="Logo 方案预览">
+          <button data-concept="a" aria-pressed="true">Logo A</button>
+          <button data-concept="b" aria-pressed="false">B</button>
+          <button data-concept="c" aria-pressed="false">C</button>
+        </div>
+        <div class="seg" role="group" aria-label="主题">
+          <button data-theme="light" aria-pressed="true">浅色</button>
+          <button data-theme="dark" aria-pressed="false">深色</button>
+          <button data-theme="system" aria-pressed="false">跟随系统</button>
+        </div>
+        <a class="btn" href="brand-showcase.html" style="text-decoration:none">品牌规范</a>
+      </div>
+    </header>
+
+    <main class="content">
+      <!-- 1. 工作台首页 -->
+      <section class="screen active" data-screen="home">
+        <div class="pagehead">
+          <div><h1>工作台首页</h1><p>Nucleic Acid Research Intelligence · From evidence to discovery.</p></div>
+          <div class="row"><span class="st info">⌖ 证据可溯源</span><span class="st pending">◷ 真实 A 级人工金标准 0 条</span></div>
+        </div>
+        <div class="grid4" style="margin-bottom:16px">
+          <div class="metric"><div class="l">文献摘要</div><div class="v">487<span class="u">篇</span></div><div class="src">来自隔离基线库实测</div></div>
+          <div class="metric"><div class="l">药品说明书</div><div class="v">8<span class="u">份</span></div><div class="src">来自隔离基线库实测</div></div>
+          <div class="metric"><div class="l">药物管线</div><div class="v">40<span class="u">条</span></div><div class="src">来自隔离基线库实测</div></div>
+          <div class="metric"><div class="l">临床试验</div><div class="v">220<span class="u">项</span></div><div class="src">来自隔离基线库实测</div></div>
+        </div>
+        <div class="grid2 stack" style="grid-template-columns:1.15fr 1fr;gap:16px;align-items:start">
+          <div class="stack">
+            <div class="card">
+              <h2>研究入口 <span class="demo-badge">MOCK 示例问题</span></h2>
+              <div class="askbox"><input aria-label="输入药物名、靶点或问题" placeholder="输入药物名、靶点或问题，例如：已获批的 siRNA 药物有哪些？"><button class="btn primary" type="button">提问 ↑</button></div>
+              <div class="row" style="margin-top:12px">
+                <button class="btn" type="button">已获批的 siRNA 药物有哪些？</button>
+                <button class="btn" type="button">靶向 LPA 的在研管线有哪些？</button>
+              </div>
+            </div>
+            <div class="card">
+              <h2>系统状态与数据分区</h2>
+              <div class="stack" style="gap:10px">
+                <div class="row" style="justify-content:space-between"><span>文献索引（文献摘要 / 全文）</span><span class="st info">487 摘要 · 6 篇已核验全文</span></div>
+                <div class="row" style="justify-content:space-between"><span>专利原件与结构化候选</span><span class="st pending">候选·待审核（非可信发布数据）</span></div>
+                <div class="row" style="justify-content:space-between"><span>独立人工金标准</span><span class="st unknown">0 条 · 指标不可估计</span></div>
+                <div class="row" style="justify-content:space-between"><span>付费模型调用</span><span class="st ok">关闭 · 0 元</span></div>
+              </div>
+              <p class="watermark" style="margin:12px 0 0">统计口径与数据来源见 UI_BASELINE.md；不存在的指标显示不可用，不伪造数字。</p>
+            </div>
+          </div>
+          <div class="stack">
+            <div class="card">
+              <h2>最近操作 <span class="demo-badge">MOCK 示例</span></h2>
+              <div class="stack" style="gap:10px">
+                <div class="row" style="justify-content:space-between"><span>管线速查 · 筛选 GalNAc 偶联</span><span class="watermark">示例时间</span></div>
+                <div class="row" style="justify-content:space-between"><span>全文文献问答 · 检索原文证据</span><span class="watermark">示例时间</span></div>
+                <div class="row" style="justify-content:space-between"><span>人工审核工作台 · 核对原件哈希</span><span class="watermark">示例时间</span></div>
+              </div>
+            </div>
+            <div class="card">
+              <h2>审核与证据边界</h2>
+              <p style="margin:0;color:var(--n-text-secondary);font-size:13px">系统提取候选、证据定位与人工审核通过分别以不同语义色和文字标识；不得把模型置信度等同于人工确认。原始证据可反查，异常与未知修饰保留可见。</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 2. 科研智能助手 -->
+      <section class="screen" data-screen="assistant">
+        <div class="pagehead"><div><h1>科研智能助手</h1><p>引用、原文节选与 SQL 明细始终可展开核对；本页示例为 MOCK。</p></div><button class="btn">开始新对话</button></div>
+        <div class="chat">
+          <div class="q">已获批的 siRNA 药物有哪些？ <span class="demo-badge">MOCK</span></div>
+          <div class="answer">
+            <div class="meta"><span class="st info">路由：结构化查询（SQL）</span><span class="st ok">查询成功</span><span class="st unknown">未调用付费模型</span><span class="watermark">0.18 s</span></div>
+            <h3>回答</h3>
+            <p>根据当前结构化管线表，已获批 siRNA 药物示例如下（<span class="demo-badge">MOCK 示例行，非真实结论</span>）：</p>
+            <table style="border:1px solid var(--n-border);border-radius:6px"><thead><tr><th>药物</th><th>靶基因</th><th>递送系统</th><th>来源</th></tr></thead><tbody><tr><td>DEMO-Drug-01</td><td>TTR</td><td>GalNAc 偶联</td><td><a href="#" style="color:var(--n-accent-text)">查看来源 ↗</a></td></tr><tr><td>DEMO-Drug-02</td><td>LPA</td><td>GalNAc 偶联</td><td><a href="#" style="color:var(--n-accent-text)">查看来源 ↗</a></td></tr></tbody></table>
+            <div class="cite"><div class="ch"><span class="st info">⌖ 文献证据 [1]</span><span class="st pending">候选·待审核</span><b>DEMO 文献标题（MOCK）</b></div><div>检索到的原文节选：此处展示真实系统返回的 excerpt 原文，不改写、不补全。</div></div>
+            <div class="cite"><div class="ch"><span class="st info">⌖ 结构化查询结果</span><span class="st ok">模板查询</span></div><div class="mono" style="font-size:11.5px">SELECT drug_name, target_gene FROM pipeline WHERE status = 'Approved'</div></div>
+            <div class="row" style="margin-top:12px"><button class="btn">有用</button><button class="btn">没用</button><span class="watermark">反馈仅写入原反馈表，不改变回答内容</span></div>
+          </div>
+          <div class="answer" style="border-color:var(--n-sem-warning-fg)">
+            <div class="meta"><span class="st warn">! 证据不足 / 拒答</span><span class="st unknown">无答案状态</span></div>
+            <p style="margin:0">未提供可核实的原始证据，系统不生成推测性科研结论。请补充药物名、靶点或限定检索范围后重试。</p>
+          </div>
+          <div class="askbox"><input aria-label="输入问题" placeholder="继续追问，或输入新问题"><button class="btn primary" type="button">提问 ↑</button></div>
+        </div>
+      </section>
+
+      <!-- 3. 文献知识库 -->
+      <section class="screen" data-screen="literature">
+        <div class="pagehead"><div><h1>文献知识库</h1><p>对应真实「全文文献问答 / AI 方法专题」视图；不虚构独立文献 CRUD。</p></div><span class="demo-badge">MOCK 记录</span></div>
+        <div class="card" style="margin-bottom:16px"><div class="seg" role="group" aria-label="文献视图"><button aria-pressed="true" style="background:var(--n-selected);color:var(--n-brand-primary);font-weight:600">普通知识问答</button><button>全文文献问答</button><button>AI 方法专题</button></div></div>
+        <div class="grid2" style="align-items:start">
+          <div class="card">
+            <h2>文献与证据层级</h2>
+            <table><thead><tr><th>条目</th><th>层级</th><th>原文状态</th></tr></thead><tbody>
+              <tr><td>DEMO 书目卡片</td><td><span class="st disabled">L0 仅有书目</span></td><td>仅链接来源</td></tr>
+              <tr><td>DEMO 摘要记录</td><td><span class="st pending">L1 摘要可用</span></td><td>未存全文</td></tr>
+              <tr><td>PMC 示例全文</td><td><span class="st ok">L2 全文可用</span></td><td><span class="st info">已建索引 · 原件可定位</span></td></tr>
+            </tbody></table>
+            <p class="watermark">仅有摘要的文献不显示为已完成全文解析。</p>
+          </div>
+          <div class="card">
+            <h2>原文定位与校验 <span class="demo-badge">MOCK</span></h2>
+            <div class="kv"><span class="k">标题</span><span class="v">DEMO Full-text Article</span><span class="k">DOI / PMCID</span><span class="v">10.0000/demo · PMC0000000</span><span class="k">证据范围</span><span class="v">L2 正文</span><span class="k">片段锚点</span><span class="v">chunk_demo_001</span><span class="k">SHA-256</span><span class="v">a1b2c3d4...（示例）</span></div>
+            <div class="cite"><div class="ch"><span class="st warn">! 上下文缺失</span></div><div>摘要不能支持所问正文细节；显示原句与位置，不自动补写上下文。</div></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 4. 专利检索与解析 -->
+      <section class="screen" data-screen="patent">
+        <div class="pagehead"><div><h1>专利检索与解析</h1><p>左侧原始文档证据、右侧结构化结果的对照布局；面板可折叠并支持专注阅读。</p></div><span class="demo-badge">MOCK 原件片段</span></div>
+        <div class="card filters" style="margin-bottom:16px"><div><label>检索管线 / 试验 / 专利</label><input class="input" placeholder="药物名、靶点、公开号"></div><div><label>阶段 / 状态</label><select class="input"><option>全部</option><option>Approved</option><option>Phase 3</option></select></div><div><label>证据范围</label><select class="input"><option>全部证据</option><option>仅原件表格</option><option>仅 OCR 候选</option></select></div><button class="btn">重置</button></div>
+        <div class="split">
+          <div class="card">
+            <div class="row" style="justify-content:space-between;margin-bottom:10px"><h2 style="margin:0">原始文档与证据锚点</h2><span class="st info">物理页 12 · 表 2</span></div>
+            <div class="code">[S1] L2 · 表 2 · 行 3–5 · 列 1–7
+Compound   Sense (5'→3')        Antisense (5'→3')   Target    Inhibition
+D1         mC*mAmG...           mU*mC*...           CTNNB1    88%
+[原文定位] sha256: 9f3a... · bbox [0.12,0.34,0.88,0.52]</div>
+            <div class="row" style="margin-top:12px"><button class="btn">上一页</button><button class="btn">下一页</button><button class="btn">专注阅读模式</button></div>
+          </div>
+          <div class="card">
+            <div class="row" style="justify-content:space-between;margin-bottom:10px"><h2 style="margin:0">解析与提取对照</h2><span class="st pending">候选·待审核</span></div>
+            <table><thead><tr><th>字段</th><th>候选值</th><th>证据</th></tr></thead><tbody>
+              <tr><td>原始序列</td><td class="mono">mC*mAmG...</td><td><span class="st info">已定位</span></td></tr>
+              <tr><td>靶基因</td><td class="mono">CTNNB1</td><td><span class="st info">已定位</span></td></tr>
+              <tr><td>抑制率</td><td class="mono">88%</td><td><span class="st unverified">未验证</span></td></tr>
+              <tr><td>OCR 读数</td><td class="mono">(low conf)</td><td><span class="st warn">低置信度</span></td></tr>
+            </tbody></table>
+            <p class="watermark">不修改 OCR/PDF/表格恢复算法；冲突保留双来源，不自动覆盖。</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- 5. 专利数据提取 -->
+      <section class="screen" data-screen="extraction">
+        <div class="pagehead"><div><h1>专利数据提取</h1><p>导入、提取配置、任务状态与结构化候选；导出格式与字段顺序保持不变。</p></div><button class="btn primary">启动提取任务</button></div>
+        <div class="grid3" style="margin-bottom:16px">
+          <div class="metric"><div class="l">提取任务（示例）</div><div class="v">12</div><div class="src">MOCK</div></div>
+          <div class="metric"><div class="l">序列候选</div><div class="v">310</div><div class="src">MOCK</div></div>
+          <div class="metric"><div class="l">原文证据键</div><div class="v">249</div><div class="src">MOCK</div></div>
+        </div>
+        <div class="card">
+          <div class="row" style="justify-content:space-between;margin-bottom:10px"><h2 style="margin:0">提取任务与候选分离</h2><span class="st warn">扫描件启用局部 OCR 时标记低置信度</span></div>
+          <div class="tablewrap"><table><thead><tr><th>任务 ID</th><th>状态</th><th>阶段</th><th>来源</th><th>证据重放</th><th>异常</th></tr></thead><tbody>
+            <tr><td class="mono">DEMO_extract_001</td><td><span class="st pending">候选·待审核</span></td><td>candidate_persisted</td><td>PDF 原生文本</td><td><span class="st info">249/249 可重放</span></td><td>0</td></tr>
+            <tr><td class="mono">DEMO_extract_002</td><td><span class="st warn">低置信度</span></td><td>ocr_scan</td><td>扫描 PDF + OCR</td><td><span class="st info">坐标已绑定</span></td><td>2</td></tr>
+            <tr><td class="mono">DEMO_extract_003</td><td><span class="st err">失败</span></td><td>parse_failed</td><td>损坏原件</td><td><span class="st unknown">N/A</span></td><td>1</td></tr>
+          </tbody></table></div>
+        </div>
+      </section>
+
+      <!-- 6. 科研数据审核 -->
+      <section class="screen" data-screen="review">
+        <div class="pagehead"><div><h1>科研数据审核</h1><p>高密度表格 + 原文证据并排核对；不改变审核事务、权限与批量确认机制。</p></div><div class="row"><button class="btn">仅异常与冲突</button><button class="btn primary">审核通过（需填写依据）</button></div></div>
+        <div class="split">
+          <div class="card">
+            <h2>审核候选队列 <span class="demo-badge">MOCK</span></h2>
+            <div class="filters" style="grid-template-columns:1fr 1fr auto;margin-bottom:12px"><div><label>公开号 / 序列</label><input class="input" placeholder="检索"></div><div><label>数据性质</label><select class="input"><option>全部待审</option><option>仅异常与冲突</option><option>已审核</option></select></div><button class="btn">重置</button></div>
+            <div class="tablewrap" style="max-height:360px"><table><thead><tr><th>修订</th><th>公开号</th><th>原始序列（只读）</th><th>QC</th><th>状态</th><th>证据</th></tr></thead><tbody>
+              <tr><td class="mono">#1 v1</td><td class="mono">DEMO0001A</td><td class="mono">mC*mAmG*mU*mC</td><td>A_clean</td><td><span class="st pending">候选·待审核</span></td><td><span class="st info">已定位</span></td></tr>
+              <tr><td class="mono">#2 v2</td><td class="mono">DEMO0002A</td><td class="mono">mU*mG*mAmC*mU</td><td>C_mod_unknown</td><td><span class="st unverified">未验证</span></td><td><span class="st warn">部分缺失</span></td></tr>
+              <tr><td class="mono">#3 v1</td><td class="mono">DEMO0003A</td><td class="mono">mC*mAmG*mU*mC</td><td>D_blocked</td><td><span class="st err">阻断</span></td><td><span class="st err">重放失败</span></td></tr>
+              <tr><td class="mono">#4 v3</td><td class="mono">DEMO0004A</td><td class="mono">mC*mAmG*mU*mC</td><td>A_clean</td><td><span class="st ok">人工审核通过</span></td><td><span class="st info">哈希绑定</span></td></tr>
+            </tbody></table></div>
+            <p class="watermark">默认不勾选待审记录；批量操作保留原有范围条件与确认机制。</p>
+          </div>
+          <div class="card">
+            <h2>原文证据对照</h2>
+            <div class="meta"><span class="st info">⌖ 证据已定位</span><span class="st pending">不等于人工确认</span></div>
+            <div class="code">证据键: DEMO_EV_001 · 物理页 12 · 印刷页 9 · 表 2
+原件哈希校验: 通过 · 原文重放: replayed_ok
+raw_text: mC*mAmG*mU*mC ... 88% ... HeLa ... 100 nM ... 48 h</div>
+            <div style="margin-top:12px"><label>审核依据 / 修改理由（必填）</label><input class="input" placeholder="逐项核对原文后填写"></div>
+            <div class="row" style="margin-top:10px"><button class="btn primary">审核通过</button><button class="btn">拒绝</button><button class="btn">标记证据不足</button><button class="btn">提交人工修订</button></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 7. 序列与化学修饰 -->
+      <section class="screen" data-screen="sequence">
+        <div class="pagehead"><div><h1>序列与化学修饰展示</h1><p>原始字符串与标准化结果明确分离；大小写、方向与特殊字符不被视觉格式化改变；复制返回原始值。</p></div><span class="demo-badge">MOCK 序列</span></div>
+        <div class="stack">
+          <div class="card">
+            <div class="row" style="justify-content:space-between;margin-bottom:10px"><h2 style="margin:0">双链记录 · SEQ ID 1</h2><button class="btn" onclick="copyRaw(this,'mC*mAmG*mUmC*mAmG*mUmC*mAmG*mU')">复制原始字段</button></div>
+            <div class="kv" style="margin-bottom:12px"><span class="k">链角色</span><span class="v">Sense（正义链）</span><span class="k">链方向</span><span class="v">5′ → 3′</span><span class="k">原始修饰记法</span><span class="v">mC*mAmG*mUmC*mAmG*mUmC*mAmG*mU</span><span class="k">标准化序列</span><span class="v">CGUGCGUGU</span><span class="k">未知修饰</span><span class="v"><span class="st warn">? token [X*] 保留原文，不猜碱基</span></span></div>
+            <label>原始序列（5′ → 3′，等宽，可横向滚动完整访问）</label>
+            <div class="seqline">5′-mC*mAmG*mUmC*mAmG*mUmC*mAmG*mU-3′</div>
+          </div>
+          <div class="card">
+            <h2>修饰注释表 <span class="demo-badge">MOCK</span></h2>
+            <div class="tablewrap"><table><thead><tr><th>位置</th><th>原始 token</th><th>碱基</th><th>标准码</th><th>类别</th><th>坐标</th><th>状态</th></tr></thead><tbody>
+              <tr><td class="num">1</td><td class="mono">mC</td><td class="mono">C</td><td class="mono">2′-OMe-C</td><td>糖基修饰</td><td>5′→3′</td><td><span class="st info">已解析</span></td></tr>
+              <tr><td class="num">2</td><td class="mono">*</td><td>—</td><td>phosphorothioate</td><td>连接修饰</td><td>间隔</td><td><span class="st info">已解析</span></td></tr>
+              <tr><td class="num">3</td><td class="mono">X*</td><td>—</td><td>—</td><td>未知修饰</td><td>待核对</td><td><span class="st unverified">未验证 · 原文保留</span></td></tr>
+            </tbody></table></div>
+            <p class="watermark">若采用碱基颜色编码，必须提供图例且不改变底层字符串；本原型不使用颜色替代字符。</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- 8. 数据集管理 -->
+      <section class="screen" data-screen="dataset">
+        <div class="pagehead"><div><h1>数据集管理</h1><p>对应真实数据库工作台导出分区；独立一级页面为未来概念，不在正式导航中创建假功能。</p></div><span class="demo-badge">MOCK 导出配置</span></div>
+        <div class="grid2" style="align-items:start">
+          <div class="card">
+            <h2>导出范围与版本</h2>
+            <div class="row" style="margin-bottom:12px"><div style="flex:1"><label>导出类别</label><select class="input"><option>raw</option><option>normalized</option><option>approved</option><option>training</option><option>exceptions</option><option>evidence</option></select></div><div style="flex:1"><label>格式</label><select class="input"><option>helix_generic</option><option>cm_sirnadb_tsv</option></select></div></div>
+            <div class="row"><button class="btn primary">生成导出文件</button><button class="btn">下载 TSV</button></div>
+            <div class="cite"><div class="ch"><span class="st ok">SHA-256 已记录</span><span class="st pending">未审核不会进入可信训练导出</span></div><div>导出格式、字段顺序与数据内容保持不变；发布版本内容哈希与审核事件绑定。</div></div>
+          </div>
+          <div class="card">
+            <h2>数据质量与证据关联</h2>
+            <table><thead><tr><th>分区</th><th>性质</th><th>可参考性</th></tr></thead><tbody>
+              <tr><td>官方参考库</td><td><span class="st unknown">独立分区 · 未审核</span></td><td>不自动进入审核/训练</td></tr>
+              <tr><td>网页导入候选</td><td><span class="st pending">候选·待审核</span></td><td>需逐项核对</td></tr>
+              <tr><td>正式冻结版本</td><td><span class="st ok">人工审核通过</span></td><td>可追溯至 release_tag</td></tr>
+            </tbody></table>
+          </div>
+        </div>
+      </section>
+
+      <!-- 9. 系统设置 -->
+      <section class="screen" data-screen="settings">
+        <div class="pagehead"><div><h1>系统设置</h1><p>仅展示实际可用且不触及科研数据与凭据的配置项。</p></div></div>
+        <div class="card" style="max-width:660px">
+          <h2>外观偏好</h2>
+          <p class="sub">用户主动选择保存在本机浏览器 localStorage，不涉及科研数据或服务器配置。</p>
+          <div class="seg" role="group" aria-label="主题偏好"><button data-theme="light" aria-pressed="true">浅色</button><button data-theme="dark" aria-pressed="false">深色</button><button data-theme="system" aria-pressed="false">跟随系统</button></div>
+          <div class="cite" style="margin-top:16px"><div class="ch"><span class="st info">⌖ 安全边界</span></div><div>本页不展示、不记录 API Key、数据库密码、访问令牌或私有服务器凭据；所有凭据仅存于本地/服务器 .env。</div></div>
+        </div>
+      </section>
+
+      <!-- 10. 状态图鉴 -->
+      <section class="screen" data-screen="states">
+        <div class="pagehead"><div><h1>界面状态图鉴</h1><p>空状态、加载状态、错误状态、未验证状态与原始证据对照，均来自真实系统需要表达的场景。</p></div></div>
+        <div class="grid3">
+          <div class="card"><h2>空状态</h2><div class="empty"><b>没有符合条件的记录</b><span>调整关键词或重置筛选条件</span><button class="btn">重置筛选</button></div></div>
+          <div class="card"><h2>加载状态</h2><div class="loading" style="align-items:stretch;text-align:left"><div class="skeleton" style="width:70%"></div><div class="skeleton" style="width:92%"></div><div class="skeleton" style="width:55%"></div><div class="skeleton" style="width:80%"></div><span style="text-align:center">正在检索与核对证据…</span></div></div>
+          <div class="card"><h2>错误状态</h2><div class="errorbox"><b>查询失败</b><span>显示真实错误原因与重试入口，不隐藏异常</span><button class="btn">重试</button></div></div>
+        </div>
+        <div class="grid2" style="margin-top:16px">
+          <div class="card"><h2>未验证 / 不可估计状态</h2><div class="row" style="margin-bottom:10px"><span class="st pending">候选·待审核</span><span class="st unverified">未验证</span><span class="st unknown">不可估计</span><span class="st warn">低置信度</span></div><p style="margin:0;color:var(--n-text-secondary)">真实 A 级独立人工金标准为 0 条时，真实专利指标显示「不可估计」；异常与未知修饰保留可见。</p></div>
+          <div class="card"><h2>原始证据对照状态</h2><div class="row" style="margin-bottom:10px"><span class="st info">⌖ 证据已定位</span><span class="st ok">原件哈希校验通过</span><span class="st err">重放失败</span></div><p style="margin:0;color:var(--n-text-secondary)">证据定位 ≠ 结论正确 ≠ 人工审核通过，三者使用不同语义色与文案。</p></div>
+        </div>
+      </section>
+
+      <footer class="footer"><span>Nucleo · 核酸科研智能工作台　|　From evidence to discovery.</span><span>高保真设计原型 · 示例数据标注 DEMO / MOCK，不进入科研数据库</span></footer>
+    </main>
+  </div>
+</div>
+<script>
+const root=document.documentElement, sidebar=document.getElementById('sidebar');
+let concept='a', theme='light';
+const screenNames={home:'工作台首页',assistant:'科研智能助手',literature:'文献知识库',patent:'专利检索与解析',extraction:'专利数据提取',review:'科研数据审核',sequence:'序列与化学修饰展示',dataset:'数据集管理',settings:'系统设置',states:'状态图鉴'};
+const mq=window.matchMedia('(prefers-color-scheme: dark)');
+function applyTheme(){
+  root.dataset.nucleoTheme = theme==='system' ? (mq.matches?'dark':'light') : theme;
+  const suffix = root.dataset.nucleoTheme==='dark' ? 'dark' : 'light';
+  document.getElementById('sbLogo').src=`../assets/logo-${concept}-${suffix}.svg`;
+  document.querySelectorAll('[data-theme]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.theme===theme)));
+}
+function applyConcept(){
+  const suffix = root.dataset.nucleoTheme==='dark' ? 'dark' : 'light';
+  document.getElementById('sbLogo').src=`../assets/logo-${concept}-${suffix}.svg`;
+  document.querySelectorAll('[data-concept]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.concept===concept)));
+}
+document.querySelectorAll('[data-theme]').forEach(b=>b.addEventListener('click',()=>{theme=b.dataset.theme;applyTheme()}));
+document.querySelectorAll('[data-concept]').forEach(b=>b.addEventListener('click',()=>{concept=b.dataset.concept;applyConcept()}));
+mq.addEventListener('change',()=>{if(theme==='system')applyTheme()});
+document.querySelectorAll('.navitem').forEach(b=>b.addEventListener('click',()=>{
+  const s=b.dataset.screen;
+  document.querySelectorAll('.navitem').forEach(x=>x.classList.toggle('active',x===b));
+  document.querySelectorAll('.screen').forEach(x=>x.classList.toggle('active',x.dataset.screen===s));
+  document.getElementById('crumbTitle').textContent=screenNames[s]||s;
+  sidebar.classList.remove('mobile-open');
+}));
+document.getElementById('toggleNav').addEventListener('click',()=>{
+  if(window.innerWidth<=680) sidebar.classList.toggle('mobile-open');
+  else sidebar.classList.toggle('collapsed');
+});
+async function copyRaw(btn,text){try{await navigator.clipboard.writeText(text);const old=btn.textContent;btn.textContent='已复制原始字符串';setTimeout(()=>btn.textContent=old,1400)}catch(e){btn.textContent='复制失败：'+e.message}}
+applyTheme();applyConcept();
+</script>
+</body>
+</html>

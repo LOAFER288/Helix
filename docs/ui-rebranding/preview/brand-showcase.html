@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-nucleo-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nucleo · 品牌设计展示（三套原创 Logo 待确认）</title>
+<link rel="icon" type="image/svg+xml" href="../assets/favicon-a.svg">
+<link rel="stylesheet" href="nucleo-tokens.css">
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:var(--n-bg);color:var(--n-text-primary);font-family:var(--n-font-sans);font-size:14px;line-height:1.6}
+button{font-family:inherit;cursor:pointer}
+.wrap{max-width:1240px;margin:0 auto;padding:32px 28px 64px}
+.top{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;border-bottom:1px solid var(--n-border);padding-bottom:20px;margin-bottom:28px}
+.brandrow{display:flex;align-items:center;gap:12px}
+.brandrow img{width:36px;height:36px}
+.brandrow b{font-size:22px;letter-spacing:-.6px}
+.brandrow span{color:var(--n-text-secondary);border-left:1px solid var(--n-border-strong);padding-left:12px;font-size:13px}
+.controls{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.seg{display:inline-flex;border:1px solid var(--n-border);background:var(--n-surface);border-radius:var(--n-radius-sm);padding:2px}
+.seg button{border:0;background:transparent;color:var(--n-text-secondary);padding:6px 12px;border-radius:4px;font-size:13px}
+.seg button[aria-pressed="true"]{background:var(--n-selected);color:var(--n-brand-primary);font-weight:600}
+.banner{display:flex;align-items:center;gap:10px;background:var(--n-sem-pending-bg);color:var(--n-sem-pending-fg);border:1px solid var(--n-border);border-left:3px solid currentColor;padding:10px 14px;border-radius:var(--n-radius-sm);margin-bottom:28px;font-size:13px}
+h1{font-size:30px;letter-spacing:-.8px;margin:0 0 8px;line-height:1.25}
+h2{font-size:18px;margin:36px 0 14px;letter-spacing:-.3px}
+h3{font-size:14px;margin:0 0 6px}
+p.sub{color:var(--n-text-secondary);margin:0;max-width:760px}
+.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+.card{background:var(--n-surface);border:1px solid var(--n-border);border-radius:var(--n-radius-lg);padding:20px}
+.card .tag{display:inline-block;font-size:11px;font-weight:600;color:var(--n-brand-primary);background:var(--n-selected);padding:2px 8px;border-radius:4px;margin-bottom:12px}
+.swatch{display:flex;align-items:center;justify-content:center;gap:18px;border:1px solid var(--n-border);border-radius:var(--n-radius-md);padding:20px;min-height:128px;margin-bottom:12px}
+.swatch.light{background:#FFFFFF}
+.swatch.dark{background:#101715}
+.swatch img.mark{width:48px;height:48px}
+.swatch img.word{height:34px;max-width:200px}
+.meta{color:var(--n-text-secondary);font-size:12.5px;margin-top:8px}
+.rec{border-color:var(--n-brand-accent);box-shadow:0 0 0 1px var(--n-brand-accent)}
+.panel{display:grid;grid-template-columns:1.3fr 1fr;gap:16px}
+.sizes{display:flex;align-items:flex-end;gap:24px;padding:20px;border:1px solid var(--n-border);border-radius:var(--n-radius-md);background:var(--n-surface)}
+.sizeitem{display:flex;flex-direction:column;align-items:center;gap:8px;color:var(--n-text-secondary);font-size:11px;font-variant-numeric:tabular-nums}
+.sizeitem img{color:var(--n-text-primary)}
+.tabbrowser{border:1px solid var(--n-border);border-radius:var(--n-radius-md);overflow:hidden;background:var(--n-surface)}
+.tabstrip{display:flex;align-items:center;gap:8px;background:var(--n-surface-subtle);border-bottom:1px solid var(--n-border);padding:8px 12px}
+.tabactive{display:inline-flex;align-items:center;gap:8px;background:var(--n-surface);border:1px solid var(--n-border);border-bottom:0;border-radius:8px 8px 0 0;padding:7px 14px;font-size:12px;margin-bottom:-9px;position:relative;z-index:1}
+.tabactive img{width:16px;height:16px}
+.tabbody{padding:24px;color:var(--n-text-secondary);font-size:13px}
+.sidebars{display:flex;gap:16px;flex-wrap:wrap}
+.sb{border:1px solid var(--n-border);border-radius:var(--n-radius-md);background:var(--n-surface);padding:14px;min-height:220px}
+.sb.collapsed{width:88px}
+.sb.expanded{width:248px}
+.sbhead{display:flex;align-items:center;gap:10px;padding-bottom:14px;margin-bottom:10px;border-bottom:1px solid var(--n-border)}
+.sbhead img{width:28px;height:28px;flex:none}
+.sbhead b{font-size:15px;white-space:nowrap}
+.sbitem{display:flex;align-items:center;gap:9px;padding:7px 8px;border-radius:var(--n-radius-sm);color:var(--n-text-secondary);font-size:12.5px;white-space:nowrap}
+.sbitem.active{background:var(--n-selected);color:var(--n-brand-primary);font-weight:600}
+.sb.collapsed .sbitem span{display:none}
+.tokens{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+.tk{border:1px solid var(--n-border);border-radius:var(--n-radius-sm);background:var(--n-surface);overflow:hidden}
+.tk .chip{height:46px}
+.tk .lab{padding:8px 10px;font-size:11.5px}
+.tk .lab b{display:block;font-family:var(--n-font-mono);font-size:11px;color:var(--n-text-secondary);font-weight:500}
+.statusgrid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+.st{display:flex;align-items:center;gap:8px;padding:9px 11px;border-radius:var(--n-radius-sm);font-size:12.5px;font-weight:600}
+.st.ok{background:var(--n-sem-success-bg);color:var(--n-sem-success-fg)}
+.st.warn{background:var(--n-sem-warning-bg);color:var(--n-sem-warning-fg)}
+.st.err{background:var(--n-sem-error-bg);color:var(--n-sem-error-fg)}
+.st.info{background:var(--n-sem-info-bg);color:var(--n-sem-info-fg)}
+.st.pending{background:var(--n-sem-pending-bg);color:var(--n-sem-pending-fg)}
+.st.unknown{background:var(--n-sem-unknown-bg);color:var(--n-sem-unknown-fg)}
+.st.unverified{background:var(--n-sem-unverified-bg);color:var(--n-sem-unverified-fg)}
+.st.disabled{background:var(--n-sem-disabled-bg);color:var(--n-sem-disabled-fg)}
+.note{font-size:12.5px;color:var(--n-text-secondary);margin-top:10px}
+.mono{font-family:var(--n-font-mono)}
+a{color:var(--n-accent-text)}
+@media(max-width:1000px){.grid3,.panel,.tokens,.statusgrid{grid-template-columns:1fr 1fr}}
+@media(max-width:680px){.grid3,.panel,.tokens,.statusgrid{grid-template-columns:1fr}.wrap{padding:20px 16px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <div class="brandrow">
+      <img id="headLogo" src="../assets/logo-a-light.svg" alt="Nucleo">
+      <b>Nucleo</b><span>核酸科研智能工作台</span>
+    </div>
+    <div class="controls">
+      <div class="seg" role="group" aria-label="Logo 方案">
+        <button data-concept="a" aria-pressed="true">方案 A · 连续链</button>
+        <button data-concept="b" aria-pressed="false">方案 B · 知识核心</button>
+        <button data-concept="c" aria-pressed="false">方案 C · 聚合核心</button>
+      </div>
+      <div class="seg" role="group" aria-label="主题">
+        <button data-theme="light" aria-pressed="true">浅色</button>
+        <button data-theme="dark" aria-pressed="false">深色</button>
+      </div>
+      <a href="prototype.html" style="text-decoration:none;font-weight:600">打开高保真界面原型 →</a>
+    </div>
+  </div>
+
+  <div class="banner"><strong>设计预览 · 待负责人确认</strong><span>三套 Logo 均为原创抽象 SVG；未确认前不作为正式品牌，未进入生产页面。</span></div>
+
+  <h1>Nucleo 品牌视觉系统</h1>
+  <p class="sub">Nucleic Acid Research Intelligence · From evidence to discovery.　科研极简融合风：以结构、证据与可追溯性为核心，克制使用色彩、圆角与装饰。</p>
+
+  <h2>1. 三套原创 Logo 方案</h2>
+  <div class="grid3">
+    <div class="card rec">
+      <span class="tag">推荐 · 方案 A</span>
+      <h3>连续链 Continuous Strand</h3>
+      <div class="swatch light"><img class="mark" src="../assets/logo-a-light.svg" alt="方案 A 浅色"><img class="word" src="../assets/wordmark-a-light.svg" alt="方案 A 字标"></div>
+      <div class="swatch dark"><img class="mark" src="../assets/logo-a-dark.svg" alt="方案 A 深色"><img class="word" src="../assets/wordmark-a-dark.svg" alt="方案 A 深色字标"></div>
+      <div class="meta">单笔连续链构成 N 骨架，端部短刻度隐喻链端，中央菱形为核苷酸/证据锚点。16 px 仍清晰，兼具字母识别与核酸语义。</div>
+    </div>
+    <div class="card">
+      <span class="tag">方案 B</span>
+      <h3>知识核心 Evidence Core</h3>
+      <div class="swatch light"><img class="mark" src="../assets/logo-b-light.svg" alt="方案 B 浅色"><img class="word" src="../assets/wordmark-b-light.svg" alt="方案 B 字标"></div>
+      <div class="swatch dark"><img class="mark" src="../assets/logo-b-dark.svg" alt="方案 B 深色"><img class="word" src="../assets/wordmark-b-dark.svg" alt="方案 B 深色字标"></div>
+      <div class="meta">四角索引模块围合中心证据核，强调结构化数据、字段定位与数据治理的工程秩序感。</div>
+    </div>
+    <div class="card">
+      <span class="tag">方案 C</span>
+      <h3>聚合核心 Convergence Core</h3>
+      <div class="swatch light"><img class="mark" src="../assets/logo-c-light.svg" alt="方案 C 浅色"><img class="word" src="../assets/wordmark-c-light.svg" alt="方案 C 字标"></div>
+      <div class="swatch dark"><img class="mark" src="../assets/logo-c-dark.svg" alt="方案 C 深色"><img class="word" src="../assets/wordmark-c-dark.svg" alt="方案 C 深色字标"></div>
+      <div class="meta">三路证据流汇聚于六边形核心，外环留口体现开放复核；动势更强，16 px 细节略密。</div>
+    </div>
+  </div>
+
+  <h2>2. 当前所选方案：缩放、单色与 Favicon</h2>
+  <div class="panel">
+    <div class="sizes">
+      <div class="sizeitem"><img id="s16" src="../assets/logo-a-light.svg" style="width:16px;height:16px"><span>16 px</span></div>
+      <div class="sizeitem"><img id="s24" src="../assets/logo-a-light.svg" style="width:24px;height:24px"><span>24 px</span></div>
+      <div class="sizeitem"><img id="s32" src="../assets/logo-a-light.svg" style="width:32px;height:32px"><span>32 px</span></div>
+      <div class="sizeitem"><img id="s48" src="../assets/logo-a-light.svg" style="width:48px;height:48px"><span>48 px</span></div>
+      <div class="sizeitem" style="margin-left:auto"><img id="smono" src="../assets/logo-a-mono.svg" style="width:40px;height:40px"><span>单色 currentColor</span></div>
+    </div>
+    <div class="tabbrowser" aria-label="浏览器 Favicon 预览">
+      <div class="tabstrip"><span class="tabactive"><img id="fav" src="../assets/favicon-a.svg" alt="favicon"> Nucleo · 核酸科研智能工作台</span><span style="margin-left:auto;font-size:11px">浏览器 Tab</span></div>
+      <div class="tabbody">favicon 使用 32 px 独立图形标志，无文字、无外链资源；缩至 16 px 仍可辨认。</div>
+    </div>
+  </div>
+
+  <h2>3. 侧边栏展开与收起状态预览</h2>
+  <div class="sidebars">
+    <div class="sb expanded">
+      <div class="sbhead"><img id="sbExpLogo" src="../assets/logo-a-light.svg" alt=""><b>Nucleo</b></div>
+      <div class="sbitem active"><span>▦　工作台首页</span></div>
+      <div class="sbitem"><span>◇　科研智能助手</span></div>
+      <div class="sbitem"><span>▤　文献知识库</span></div>
+      <div class="sbitem"><span>⌕　管线速查 / 试验复盘</span></div>
+      <div class="sbitem"><span>◫　专利解析与提取</span></div>
+      <div class="sbitem"><span>✓　科研数据审核</span></div>
+      <div class="sbitem"><span>▣　数据集与导出</span></div>
+    </div>
+    <div class="sb collapsed">
+      <div class="sbhead" style="justify-content:center"><img id="sbColLogo" src="../assets/logo-a-light.svg" alt=""></div>
+      <div class="sbitem active" style="justify-content:center"><span>▦</span></div>
+      <div class="sbitem" style="justify-content:center"><span>◇</span></div>
+      <div class="sbitem" style="justify-content:center"><span>▤</span></div>
+      <div class="sbitem" style="justify-content:center"><span>⌕</span></div>
+      <div class="sbitem" style="justify-content:center"><span>◫</span></div>
+      <div class="sbitem" style="justify-content:center"><span>✓</span></div>
+    </div>
+    <div style="flex:1;min-width:240px;color:var(--n-text-secondary);font-size:13px;padding:8px 4px">
+      <p><strong style="color:var(--n-text-primary)">导航分组严格依据现有功能</strong>：不把未来概念做成假入口；原 7～8 个页签与全部交互均保留。</p>
+      <p>展开态显示「Nucleo + 品牌标志」，收起态仅保留独立图形标志并提供 tooltip 与可访问名称。</p>
+    </div>
+  </div>
+
+  <h2>4. 颜色令牌（当前主题）</h2>
+  <div class="tokens" id="tokenGrid"></div>
+  <p class="note">浅色 Brand Accent #328B78 对白字为 4.12:1，仅用于图形/大标题；常规字号强调文字使用补充令牌 --n-accent-text #277565（5.50:1）。调整理由见 DESIGN_TOKENS.md。</p>
+
+  <h2>5. 独立语义状态色（必须配合文字或图标）</h2>
+  <div class="statusgrid">
+    <div class="st ok">✓ 人工审核通过</div>
+    <div class="st pending">◷ 候选·待审核</div>
+    <div class="st info">⌖ 证据已定位</div>
+    <div class="st unverified">? 未验证</div>
+    <div class="st unknown">— 未知/不可估计</div>
+    <div class="st warn">! 注意</div>
+    <div class="st err">✕ 失败/阻断</div>
+    <div class="st disabled">⊘ 禁用</div>
+  </div>
+  <p class="note">科研置信度、提取成功、证据已定位、人工审核通过是四种不同概念，分别使用不同语义色与不同文字标签，禁止混用。</p>
+
+  <h2>6. 字体与图标原则</h2>
+  <div class="card">
+    <p><b>字体</b>：英文 Inter / Segoe UI，中文 Microsoft YaHei / PingFang SC 系统回退，科研序列与代码使用等宽字体；无外部字体 CDN，无授权风险。</p>
+    <p><b>图标</b>：沿用 Streamlit Material Symbols（:material/...:），统一 16/18/20 px 与线宽；重要科研操作必须有文字标签，不明确图标按钮提供 tooltip 与可访问名称；不使用 Emoji 作正式功能图标。</p>
+    <p class="mono" style="color:var(--n-text-secondary);font-size:12px">5′-UGUGCUAACGUCGAUGC-3′　|　raw_mod_notation: mC*　|　SEQ ID: 1　|　拷贝返回原始字符串</p>
+  </div>
+</div>
+<script>
+const root=document.documentElement;
+let concept='a', theme='light';
+const tokens=[['--n-brand-primary','Brand Primary'],['--n-brand-accent','Brand Accent'],['--n-accent-text','Accent Text'],['--n-bg','Background'],['--n-surface','Surface'],['--n-text-primary','Text Primary'],['--n-text-secondary','Text Secondary'],['--n-border','Border'],['--n-selected','Selected'],['--n-sem-success-fg','Success'],['--n-sem-pending-fg','Pending'],['--n-sem-unverified-fg','Unverified']];
+function renderTokens(){
+  document.getElementById('tokenGrid').innerHTML=tokens.map(([k,l])=>{
+    const v=getComputedStyle(root).getPropertyValue(k).trim();
+    return `<div class="tk"><div class="chip" style="background:${v}"></div><div class="lab">${l}<b>${k} · ${v}</b></div></div>`;
+  }).join('');
+}
+function apply(){
+  root.dataset.nucleoTheme=theme;
+  const suffix=theme==='dark'?'dark':'light';
+  document.getElementById('headLogo').src=`../assets/logo-${concept}-${suffix}.svg`;
+  ['s16','s24','s32','s48','sbExpLogo','sbColLogo'].forEach(id=>document.getElementById(id).src=`../assets/logo-${concept}-${suffix}.svg`);
+  document.getElementById('smono').src=`../assets/logo-${concept}-mono.svg`;
+  document.getElementById('fav').src=`../assets/favicon-${concept}.svg`;
+  document.querySelectorAll('[data-concept]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.concept===concept)));
+  document.querySelectorAll('[data-theme]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.theme===theme)));
+  renderTokens();
+}
+document.querySelectorAll('[data-concept]').forEach(b=>b.onclick=()=>{concept=b.dataset.concept;apply()});
+document.querySelectorAll('[data-theme]').forEach(b=>b.onclick=()=>{theme=b.dataset.theme;apply()});
+apply();
+</script>
+</body>
+</html>
