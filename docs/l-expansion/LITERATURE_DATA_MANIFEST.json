@@ -1,0 +1,96 @@
+{
+  "generated_utc": "2026-12-26T11:29:51+00:00",
+  "branch": "feature/literature-expansion",
+  "commit": "92c8025",
+  "worktree_clean": false,
+  "dataset_scope": "siRNA / RNAi high-relevance open-access literature (P0 Europe PMC + PubMed)",
+  "sources": {
+    "fulltext": "Europe PMC REST /{PMCID}/fullTextXML (CC BY / CC0 only, JATS verified)",
+    "metadata": "Europe PMC REST /search (resultType=core, cursorMark)",
+    "p1_enrichment": "OpenAlex / Crossref / Unpaywall (metadata only, not bulk fulltext)"
+  },
+  "counts": {
+    "unique_works": 548,
+    "versions": 548,
+    "artifacts": 548,
+    "hash_registry_coverage": "548/548",
+    "unique_candidates": 3439,
+    "candidate_states": {
+      "abstract_only": 2396,
+      "fulltext_candidate": 573,
+      "indexed": 548,
+      "metadata_only": 14,
+      "quarantined": 107
+    },
+    "active_release": {
+      "gen": "34e9fbeb447b4acc9b371732f9d5dcc0",
+      "members": 548,
+      "chunks": 48762,
+      "mode": "hybrid",
+      "created": "2026-12-26T11:16:05+00:00"
+    },
+    "releases": 11,
+    "parse_products": 548,
+    "evidence_anchors": 128942,
+    "evidence_replay": {
+      "gen": "34e9fbeb447b4acc9b371732f9d5dcc0",
+      "total": 48762,
+      "ok": 48762,
+      "failed": 0,
+      "errors": []
+    }
+  },
+  "licenses": {
+    "CC BY": 546,
+    "CC0": 2
+  },
+  "retrieval_endpoints": {
+    "unknown": 287,
+    "ncbi-pmc-efetch": 485
+  },
+  "direction_distribution": {
+    "D1 siRNA效率预测与设计": 1762,
+    "D2 化学修饰与构效关系": 1058,
+    "D3 脱靶与安全性": 968,
+    "D4 RNAi基础机制": 1648,
+    "D5 递送与GalNAc": 1392,
+    "D6 数据集与Benchmark": 287,
+    "D7 相关AI方法": 107
+  },
+  "year_distribution": {
+    "2003": 1,
+    "2004": 1,
+    "2006": 9,
+    "2007": 6,
+    "2008": 10,
+    "2009": 8,
+    "2010": 11,
+    "2011": 19,
+    "2012": 31,
+    "2013": 18,
+    "2014": 30,
+    "2015": 49,
+    "2016": 44,
+    "2017": 40,
+    "2018": 60,
+    "2019": 60,
+    "2020": 99,
+    "2021": 184,
+    "2022": 288,
+    "2023": 306,
+    "2024": 419,
+    "2025": 635,
+    "2026": 1088,
+    "2027": 22
+  },
+  "failure_reasons": {
+    "download_failed": 79,
+    "verify_failed": 107,
+    "store_error": 18,
+    "parse_failed": 20
+  },
+  "storage_bytes": 1885773196,
+  "api_cost_cny": 0,
+  "seed_verification": "docs/l-expansion/CORE_SEED_VERIFICATION.json",
+  "batch_checkpoint": "manifests/batch_checkpoint.json"
+}

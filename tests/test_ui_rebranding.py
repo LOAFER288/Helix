@@ -101,7 +101,7 @@ class NucleoBrandTests(unittest.TestCase):
         self.assertEqual(len(all_nav), len(set(all_nav)))
         for label in all_nav:
             self.assertIn(label, {
-                "智能问答", "管线速查", "试验复盘", "小核酸数据库",
+                "智能问答", "管线速查", "试验复盘", "文献中心", "小核酸数据库",
                 "专利提取工作台", "人工审核工作台", "BR批量提取", "系统日志",
             })
         app_py = (ROOT / "app.py").read_text(encoding="utf8")

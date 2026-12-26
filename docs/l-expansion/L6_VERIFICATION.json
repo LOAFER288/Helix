@@ -1,0 +1,263 @@
+{
+  "before": {
+    "gen": "34e9fbeb447b4acc9b371732f9d5dcc0",
+    "members": 548,
+    "chunks": 48762
+  },
+  "dry_run_1": {
+    "since": "2026-12-19",
+    "until": "2026-12-26",
+    "dry_run": true,
+    "query": "(TITLE:siRNA OR TITLE:\"small interfering RNA\" OR TITLE:\"RNA interference\" OR TITLE:Argonaute) AND OPEN_ACCESS:Y AND (LICENSE:\"CC BY\" OR LICENSE:\"CC0\") AND FIRST_PDATE:[2026-12-19 TO 2026-12-26]",
+    "snapshot_before": "34e9fbeb447b4acc9b371732f9d5dcc0",
+    "snapshot_after": "34e9fbeb447b4acc9b371732f9d5dcc0",
+    "discovered_records": 1,
+    "deduplicated_new_candidates": 0,
+    "high_relevance_records": 1,
+    "new_fulltext": 0,
+    "new_abstract": 0,
+    "updated_versions": 0,
+    "failed_items": 0,
+    "failed_reasons": [],
+    "notable_new_papers": [
+      "Inosine substitution within the siRNA seed region suppresses off-target effect by reducing hydrogen bonding"
+    ],
+    "api_resources": {
+      "requests": 1,
+      "fulltext_requests": 0,
+      "bytes_read": 2703,
+      "retries": 0,
+      "cache_hits": 0,
+      "elapsed_seconds": 8.01,
+      "estimated_api_cost_cny": 0
+    },
+    "pending_human_review": [
+      {
+        "candidate_id": "f59293bc4de8b67c4b46c75b",
+        "title": "Rational design of a JAK1-selective siRNA inhibitor for the modulation of autoimmunity in the skin.",
+        "relevance_score": 0.52
+      },
+      {
+        "candidate_id": "267f77c57b163e5a79cc668d",
+        "title": "Surmounting tumor resistance to metallodrugs by co-loading a metal complex and siRNA in nanoparticles.",
+        "relevance_score": 0.52
+      },
+      {
+        "candidate_id": "163f091ffc083390cb2e723f",
+        "title": "Single alkyl phosphonate modification of the siRNA backbone in the seed region enhances specificity and therapeutic profile.",
+        "relevance_score": 0.52
+      },
+      {
+        "candidate_id": "217d839aefc5e0db80381ecd",
+        "title": "An attempt to detect siRNA-mediated genomic DNA modification by artificially induced mismatch siRNA in Arabidopsis.",
+        "relevance_score": 0.46
+      },
+      {
+        "candidate_id": "c9237e50e1e9492a77e17f3c",
+        "title": "Distinct mechanisms determine transposon inheritance and methylation via small interfering RNA and histone modification.",
+        "relevance_score": 0.46
+      },
+      {
+        "candidate_id": "3449860929c7f45280ecedd0",
+        "title": "Raf1 Is a DCAF for the Rik1 DDB1-like protein and has separable roles in siRNA generation and chromatin modification.",
+        "relevance_score": 0.4
+      },
+      {
+        "candidate_id": "79b5439f7cf0e9de3acf0201",
+        "title": "Targeted suppression of siRNA biogenesis in Arabidopsis pollen promotes triploid seed viability.",
+        "relevance_score": 0.4
+      },
+      {
+        "candidate_id": "53d5eecbd77089a5858c246e",
+        "title": "Expression dynamics of miRNAs and their targets in seed germination conditions reveals miRNA-ta-siRNA crosstalk as regulator of seed germination.",
+        "relevance_score": 0.4
+      },
+      {
+        "candidate_id": "37a9d8bb484c7d5fdd633708",
+        "title": "PD-L1 siRNA hitched polyethyleneimine-elastase constituting nanovesicle induces tumor immunogenicity and PD-L1 silencing for synergistic antitumor immunotherapy.",
+        "relevance_score": 0.52
+      },
+      {
+        "candidate_id": "bcf5dd83f2bcb763e3853801",
+        "title": "Cheminformatics Modeling of Gene Silencing for Both Natural and Chemically Modified siRNAs.",
+        "relevance_score": 0.52
+      }
+    ]
+  },
+  "dry_run_2": {
+    "since": "2026-12-19",
+    "until": "2026-12-26",
+    "dry_run": true,
+    "query": "(TITLE:siRNA OR TITLE:\"small interfering RNA\" OR TITLE:\"RNA interference\" OR TITLE:Argonaute) AND OPEN_ACCESS:Y AND (LICENSE:\"CC BY\" OR LICENSE:\"CC0\") AND FIRST_PDATE:[2026-12-19 TO 2026-12-26]",
+    "snapshot_before": "34e9fbeb447b4acc9b371732f9d5dcc0",
+    "snapshot_after": "34e9fbeb447b4acc9b371732f9d5dcc0",
+    "discovered_records": 1,
+    "deduplicated_new_candidates": 0,
+    "high_relevance_records": 1,
+    "new_fulltext": 0,
+    "new_abstract": 0,
+    "updated_versions": 0,
+    "failed_items": 0,
+    "failed_reasons": [],
+    "notable_new_papers": [
+      "Inosine substitution within the siRNA seed region suppresses off-target effect by reducing hydrogen bonding"
+    ],
+    "api_resources": {
+      "requests": 0,
+      "fulltext_requests": 0,
+      "bytes_read": 0,
+      "retries": 0,
+      "cache_hits": 1,
+      "elapsed_seconds": 0.06,
+      "estimated_api_cost_cny": 0
+    },
+    "pending_human_review": [
+      {
+        "candidate_id": "f59293bc4de8b67c4b46c75b",
+        "title": "Rational design of a JAK1-selective siRNA inhibitor for the modulation of autoimmunity in the skin.",
+        "relevance_score": 0.52
+      },
+      {
+        "candidate_id": "267f77c57b163e5a79cc668d",
+        "title": "Surmounting tumor resistance to metallodrugs by co-loading a metal complex and siRNA in nanoparticles.",
+        "relevance_score": 0.52
+      },
+      {
+        "candidate_id": "163f091ffc083390cb2e723f",
+        "title": "Single alkyl phosphonate modification of the siRNA backbone in the seed region enhances specificity and therapeutic profile.",
+        "relevance_score": 0.52
+      },
+      {
+        "candidate_id": "217d839aefc5e0db80381ecd",
+        "title": "An attempt to detect siRNA-mediated genomic DNA modification by artificially induced mismatch siRNA in Arabidopsis.",
+        "relevance_score": 0.46
+      },
+      {
+        "candidate_id": "c9237e50e1e9492a77e17f3c",
+        "title": "Distinct mechanisms determine transposon inheritance and methylation via small interfering RNA and histone modification.",
+        "relevance_score": 0.46
+      },
+      {
+        "candidate_id": "3449860929c7f45280ecedd0",
+        "title": "Raf1 Is a DCAF for the Rik1 DDB1-like protein and has separable roles in siRNA generation and chromatin modification.",
+        "relevance_score": 0.4
+      },
+      {
+        "candidate_id": "79b5439f7cf0e9de3acf0201",
+        "title": "Targeted suppression of siRNA biogenesis in Arabidopsis pollen promotes triploid seed viability.",
+        "relevance_score": 0.4
+      },
+      {
+        "candidate_id": "53d5eecbd77089a5858c246e",
+        "title": "Expression dynamics of miRNAs and their targets in seed germination conditions reveals miRNA-ta-siRNA crosstalk as regulator of seed germination.",
+        "relevance_score": 0.4
+      },
+      {
+        "candidate_id": "37a9d8bb484c7d5fdd633708",
+        "title": "PD-L1 siRNA hitched polyethyleneimine-elastase constituting nanovesicle induces tumor immunogenicity and PD-L1 silencing for synergistic antitumor immunotherapy.",
+        "relevance_score": 0.52
+      },
+      {
+        "candidate_id": "bcf5dd83f2bcb763e3853801",
+        "title": "Cheminformatics Modeling of Gene Silencing for Both Natural and Chemically Modified siRNAs.",
+        "relevance_score": 0.52
+      }
+    ]
+  },
+  "dry_run_idempotent": true,
+  "formal_single_run": {
+    "since": "2026-12-19",
+    "until": "2026-12-26",
+    "dry_run": false,
+    "query": "(TITLE:siRNA OR TITLE:\"small interfering RNA\" OR TITLE:\"RNA interference\" OR TITLE:Argonaute) AND OPEN_ACCESS:Y AND (LICENSE:\"CC BY\" OR LICENSE:\"CC0\") AND FIRST_PDATE:[2026-12-19 TO 2026-12-26]",
+    "snapshot_before": "34e9fbeb447b4acc9b371732f9d5dcc0",
+    "snapshot_after": "34e9fbeb447b4acc9b371732f9d5dcc0",
+    "discovered_records": 1,
+    "deduplicated_new_candidates": 0,
+    "high_relevance_records": 1,
+    "new_fulltext": 0,
+    "new_abstract": 0,
+    "updated_versions": 0,
+    "failed_items": 3,
+    "failed_reasons": [],
+    "notable_new_papers": [
+      "Inosine substitution within the siRNA seed region suppresses off-target effect by reducing hydrogen bonding"
+    ],
+    "api_resources": {
+      "requests": 3,
+      "fulltext_requests": 3,
+      "bytes_read": 418722,
+      "retries": 0,
+      "cache_hits": 1,
+      "elapsed_seconds": 5.34,
+      "estimated_api_cost_cny": 0
+    },
+    "pending_human_review": [
+      {
+        "candidate_id": "f59293bc4de8b67c4b46c75b",
+        "title": "Rational design of a JAK1-selective siRNA inhibitor for the modulation of autoimmunity in the skin.",
+        "relevance_score": 0.52
+      },
+      {
+        "candidate_id": "267f77c57b163e5a79cc668d",
+        "title": "Surmounting tumor resistance to metallodrugs by co-loading a metal complex and siRNA in nanoparticles.",
+        "relevance_score": 0.52
+      },
+      {
+        "candidate_id": "163f091ffc083390cb2e723f",
+        "title": "Single alkyl phosphonate modification of the siRNA backbone in the seed region enhances specificity and therapeutic profile.",
+        "relevance_score": 0.52
+      },
+      {
+        "candidate_id": "217d839aefc5e0db80381ecd",
+        "title": "An attempt to detect siRNA-mediated genomic DNA modification by artificially induced mismatch siRNA in Arabidopsis.",
+        "relevance_score": 0.46
+      },
+      {
+        "candidate_id": "c9237e50e1e9492a77e17f3c",
+        "title": "Distinct mechanisms determine transposon inheritance and methylation via small interfering RNA and histone modification.",
+        "relevance_score": 0.46
+      },
+      {
+        "candidate_id": "3449860929c7f45280ecedd0",
+        "title": "Raf1 Is a DCAF for the Rik1 DDB1-like protein and has separable roles in siRNA generation and chromatin modification.",
+        "relevance_score": 0.4
+      },
+      {
+        "candidate_id": "79b5439f7cf0e9de3acf0201",
+        "title": "Targeted suppression of siRNA biogenesis in Arabidopsis pollen promotes triploid seed viability.",
+        "relevance_score": 0.4
+      },
+      {
+        "candidate_id": "53d5eecbd77089a5858c246e",
+        "title": "Expression dynamics of miRNAs and their targets in seed germination conditions reveals miRNA-ta-siRNA crosstalk as regulator of seed germination.",
+        "relevance_score": 0.4
+      },
+      {
+        "candidate_id": "37a9d8bb484c7d5fdd633708",
+        "title": "PD-L1 siRNA hitched polyethyleneimine-elastase constituting nanovesicle induces tumor immunogenicity and PD-L1 silencing for synergistic antitumor immunotherapy.",
+        "relevance_score": 0.52
+      },
+      {
+        "candidate_id": "bcf5dd83f2bcb763e3853801",
+        "title": "Cheminformatics Modeling of Gene Silencing for Both Natural and Chemically Modified siRNAs.",
+        "relevance_score": 0.52
+      }
+    ]
+  },
+  "after": {
+    "gen": "34e9fbeb447b4acc9b371732f9d5dcc0",
+    "members": 548,
+    "chunks": 48762
+  },
+  "rollback_to": "34e9fbeb447b4acc9b371732f9d5dcc0",
+  "rollback_replay": {
+    "gen": "34e9fbeb447b4acc9b371732f9d5dcc0",
+    "total": 48762,
+    "ok": 48762,
+    "failed": 0,
+    "errors": []
+  },
+  "restored_head": "34e9fbeb447b4acc9b371732f9d5dcc0",
+  "production_scheduler_enabled": false
+}

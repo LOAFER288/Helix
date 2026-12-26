@@ -1,0 +1,417 @@
+{
+  "Huesken": {
+    "query": "TITLE:\"siRNA\" AND AUTHOR:\"Huesken\"",
+    "hit_count": 1,
+    "matches": [
+      {
+        "title": "Design of a genome-wide siRNA library using an artificial neural network.",
+        "authors": "Huesken D, Lange J, Mickanin C, Weiler J, Asselbergs F, Warner J, Meloon B, Engel S, Rosenberg A, Cohen D, Labow M, Reinhardt M, Natt F, Hal",
+        "year": "2005",
+        "ids": {
+          "doi": "10.1038/nbt1118",
+          "pmid": "16025102"
+        },
+        "license": "",
+        "open_access": false,
+        "pmcid": null,
+        "in_l_expansion_store": false
+      }
+    ],
+    "status": "verified"
+  },
+  "OligoFormer": {
+    "query": "\"OligoFormer\"",
+    "hit_count": 9,
+    "matches": [
+      {
+        "title": "From rules to foundation models: a comprehensive review of machine learning approaches for siRNA design.",
+        "authors": "Khodagholi Z, Yousefi N.",
+        "year": "2026",
+        "ids": {
+          "doi": "10.1093/nargab/lqag099",
+          "pmid": "42676509",
+          "pmcid": "PMC13527166"
+        },
+        "license": "cc by",
+        "open_access": true,
+        "pmcid": "PMC13527166",
+        "in_l_expansion_store": true
+      },
+      {
+        "title": "siRBench: a reproducible benchmark and reference models for siRNA efficacy prediction.",
+        "authors": "Tzimotoudis D, Tsiorvas A, Alexiou P, Aivaliotis M.",
+        "year": "2026",
+        "ids": {
+          "doi": "10.1093/bioinformatics/btag819",
+          "pmid": "43108445",
+          "pmcid": "PMC13823229"
+        },
+        "license": "cc by",
+        "open_access": true,
+        "pmcid": "PMC13823229",
+        "in_l_expansion_store": false
+      },
+      {
+        "title": "DuplexFM: Transferable small-RNA target representations link miRNA interactions to siRNA efficacy prediction",
+        "authors": "Chen B, Yin J, Jia F, Yang M.",
+        "year": "2026",
+        "ids": {
+          "doi": "10.64898/2026.08.06.743413"
+        },
+        "license": "cc by",
+        "open_access": false,
+        "pmcid": null,
+        "in_l_expansion_store": false
+      }
+    ],
+    "status": "verified"
+  },
+  "ENsiRNA": {
+    "query": "\"ENsiRNA\"",
+    "hit_count": 5,
+    "matches": [
+      {
+        "title": "siRBench: a reproducible benchmark and reference models for siRNA efficacy prediction.",
+        "authors": "Tzimotoudis D, Tsiorvas A, Alexiou P, Aivaliotis M.",
+        "year": "2026",
+        "ids": {
+          "doi": "10.1093/bioinformatics/btag819",
+          "pmid": "43108445",
+          "pmcid": "PMC13823229"
+        },
+        "license": "cc by",
+        "open_access": true,
+        "pmcid": "PMC13823229",
+        "in_l_expansion_store": false
+      },
+      {
+        "title": "From rules to foundation models: a comprehensive review of machine learning approaches for siRNA design.",
+        "authors": "Khodagholi Z, Yousefi N.",
+        "year": "2026",
+        "ids": {
+          "doi": "10.1093/nargab/lqag099",
+          "pmid": "42676509",
+          "pmcid": "PMC13527166"
+        },
+        "license": "cc by",
+        "open_access": true,
+        "pmcid": "PMC13527166",
+        "in_l_expansion_store": true
+      },
+      {
+        "title": "Fast activity prediction of chemically modified siRNAs via structure-based energy calculations and inference-augmented tabular deep learning.",
+        "authors": "Tan W, Dong Y, Shi Y, Chen N, Ye S, Zhang H, Chen P, Zuo Y, Du H.",
+        "year": "2026",
+        "ids": {
+          "doi": "10.1016/j.omtn.2026.103029",
+          "pmid": "42621929",
+          "pmcid": "PMC13488036"
+        },
+        "license": "cc by",
+        "open_access": true,
+        "pmcid": "PMC13488036",
+        "in_l_expansion_store": false
+      }
+    ],
+    "status": "verified"
+  },
+  "FENNEC": {
+    "query": "\"FENNEC\" AND (siRNA OR RNAi OR oligonucleotide)",
+    "hit_count": 10,
+    "matches": [
+      {
+        "title": "FENNEC: Fine-Tuned Ensemble Neural Networks Accelerate Chemically Modified siRNA Screening and Design",
+        "authors": "Larsen A, Braun J, Rotrattanadumrong R, Berninger P, Yonchev D, Gagneur J, Butnaru D, Marsico A.",
+        "year": "2026",
+        "ids": {
+          "doi": "10.64898/2026.06.13.732049"
+        },
+        "license": "cc by-nc-nd",
+        "open_access": false,
+        "pmcid": null,
+        "in_l_expansion_store": false
+      },
+      {
+        "title": "FENNEC: Photon-level deep learning for classifying bursts in diffusion-based single-molecule FRET.",
+        "authors": "Schiffrin B, Crossley JA.",
+        "year": "2027",
+        "ids": {
+          "doi": "10.1002/pro.70896",
+          "pmid": "43145715",
+          "pmcid": "PMC13842263"
+        },
+        "license": "cc by",
+        "open_access": true,
+        "pmcid": "PMC13842263",
+        "in_l_expansion_store": false
+      },
+      {
+        "title": "FENNEC: photon-level deep learning for classifying bursts in diffusion-based single-molecule FRET",
+        "authors": "Schiffrin B, Crossley JA.",
+        "year": "2026",
+        "ids": {
+          "doi": "10.64898/2026.07.14.737247"
+        },
+        "license": "cc by-nc-nd",
+        "open_access": true,
+        "pmcid": null,
+        "in_l_expansion_store": false
+      }
+    ],
+    "status": "verified"
+  },
+  "SiaRNA": {
+    "query": "\"SiaRNA\"",
+    "hit_count": 4,
+    "matches": [
+      {
+        "title": "SiaRNA: a siamese neural network with bidirectional cross-attention for pairwise siRNA-mRNA efficacy prediction.",
+        "authors": "Sapireddy V, Nathi R, Meruva VH, Nannapuraju VR, Basangari BC, Kondaparthi V.",
+        "year": "2026",
+        "ids": {
+          "doi": "10.3389/fbinf.2026.1827877",
+          "pmid": "42621926",
+          "pmcid": "PMC13488420"
+        },
+        "license": "cc by",
+        "open_access": true,
+        "pmcid": "PMC13488420",
+        "in_l_expansion_store": false
+      },
+      {
+        "title": "SiaRNA: A Siamese Neural Network with Bidirectional Cross-Attention for Pairwise siRNA-mRNA Efficacy Prediction",
+        "authors": "Vaishnavi S, Rajkumar N, Venkata Harshit M, Varun Raju N, Bhargava Chary B, Vani K.",
+        "year": "2025",
+        "ids": {
+          "doi": "10.64898/2025.12.13.694094"
+        },
+        "license": "",
+        "open_access": false,
+        "pmcid": null,
+        "in_l_expansion_store": false
+      },
+      {
+        "title": "Long non-coding RNA NORAD contributes to the proliferation, invasion and EMT progression of prostate cancer via the miR-30a-5p/RAB11A/WNT/β-catenin pathway.",
+        "authors": "Zhang Y, Li Y.",
+        "year": "2020",
+        "ids": {
+          "doi": "10.1186/s12935-020-01665-2",
+          "pmid": "33292272",
+          "pmcid": "PMC7694907"
+        },
+        "license": "cc by",
+        "open_access": true,
+        "pmcid": "PMC7694907",
+        "in_l_expansion_store": false
+      }
+    ],
+    "status": "verified"
+  },
+  "siRBench": {
+    "query": "\"siRBench\"",
+    "hit_count": 1,
+    "matches": [
+      {
+        "title": "siRBench: a reproducible benchmark and reference models for siRNA efficacy prediction.",
+        "authors": "Tzimotoudis D, Tsiorvas A, Alexiou P, Aivaliotis M.",
+        "year": "2026",
+        "ids": {
+          "doi": "10.1093/bioinformatics/btag819",
+          "pmid": "43108445",
+          "pmcid": "PMC13823229"
+        },
+        "license": "cc by",
+        "open_access": true,
+        "pmcid": "PMC13823229",
+        "in_l_expansion_store": false
+      }
+    ],
+    "status": "verified"
+  },
+  "CMsiRNAdb": {
+    "query": "\"CMsiRNAdb\"",
+    "hit_count": 2,
+    "matches": [
+      {
+        "title": "CMsiRNAdb: a database of chemically modified SiRNA silencing efficiency for nucleic acid drug design.",
+        "authors": "He S, Chen C, Pan X, Xue G, Yang Y, Feng J, Zulfiqar H, Zhang Y, Deng K.",
+        "year": "2026",
+        "ids": {
+          "doi": "10.1186/s12859-025-06359-y",
+          "pmid": "41484819",
+          "pmcid": "PMC12870949"
+        },
+        "license": "cc by-nc-nd",
+        "open_access": true,
+        "pmcid": "PMC12870949",
+        "in_l_expansion_store": false
+      },
+      {
+        "title": "From rules to foundation models: a comprehensive review of machine learning approaches for siRNA design.",
+        "authors": "Khodagholi Z, Yousefi N.",
+        "year": "2026",
+        "ids": {
+          "doi": "10.1093/nargab/lqag099",
+          "pmid": "42676509",
+          "pmcid": "PMC13527166"
+        },
+        "license": "cc by",
+        "open_access": true,
+        "pmcid": "PMC13527166",
+        "in_l_expansion_store": true
+      }
+    ],
+    "status": "verified"
+  },
+  "siRNAOD3": {
+    "query": "\"siRNAOD3\" OR \"siRNAOD³\"",
+    "hit_count": 0,
+    "matches": [],
+    "status": "not_found_in_europe_pmc"
+  },
+  "SilOracle": {
+    "query": "\"SilOracle\"",
+    "hit_count": 0,
+    "matches": [],
+    "status": "not_found_in_europe_pmc"
+  },
+  "OligoFormer_exact_doi": {
+    "query": "DOI:10.1093/bioinformatics/btae577",
+    "status": "verified",
+    "matches": [
+      {
+        "title": "OligoFormer: an accurate and robust prediction method for siRNA design.",
+        "authors": "Bai Y, Zhong H, Wang T, Lu ZJ.",
+        "year": "2024",
+        "ids": {
+          "doi": "10.1093/bioinformatics/btae577",
+          "pmid": "39321261",
+          "pmcid": "PMC11494384"
+        },
+        "license": "cc by",
+        "open_access": true,
+        "pmcid": "PMC11494384",
+        "in_l_expansion_store": false
+      }
+    ]
+  },
+  "_seed_ingestion": {
+    "eligible_added": [],
+    "excluded": [
+      {
+        "seed": "Huesken",
+        "pmcid": null,
+        "title": "Design of a genome-wide siRNA library using an artificial neural network.",
+        "reason": "license_not_allowed"
+      },
+      {
+        "seed": "OligoFormer",
+        "pmcid": "PMC13527166",
+        "title": "From rules to foundation models: a comprehensive review of machine learning approaches for siRNA design.",
+        "reason": "title_mismatch"
+      },
+      {
+        "seed": "OligoFormer",
+        "pmcid": "PMC13823229",
+        "title": "siRBench: a reproducible benchmark and reference models for siRNA efficacy prediction.",
+        "reason": "title_mismatch"
+      },
+      {
+        "seed": "OligoFormer",
+        "pmcid": null,
+        "title": "DuplexFM: Transferable small-RNA target representations link miRNA interactions to siRNA efficacy prediction",
+        "reason": "title_mismatch"
+      },
+      {
+        "seed": "ENsiRNA",
+        "pmcid": "PMC13823229",
+        "title": "siRBench: a reproducible benchmark and reference models for siRNA efficacy prediction.",
+        "reason": "title_mismatch"
+      },
+      {
+        "seed": "ENsiRNA",
+        "pmcid": "PMC13527166",
+        "title": "From rules to foundation models: a comprehensive review of machine learning approaches for siRNA design.",
+        "reason": "title_mismatch"
+      },
+      {
+        "seed": "ENsiRNA",
+        "pmcid": "PMC13488036",
+        "title": "Fast activity prediction of chemically modified siRNAs via structure-based energy calculations and inference-augmented tabular deep learning.",
+        "reason": "title_mismatch"
+      },
+      {
+        "seed": "FENNEC",
+        "pmcid": null,
+        "title": "FENNEC: Fine-Tuned Ensemble Neural Networks Accelerate Chemically Modified siRNA Screening and Design",
+        "reason": "license_not_allowed"
+      },
+      {
+        "seed": "FENNEC",
+        "pmcid": "PMC13842263",
+        "title": "FENNEC: Photon-level deep learning for classifying bursts in diffusion-based single-molecule FRET.",
+        "reason": "off_topic_seed_homonym"
+      },
+      {
+        "seed": "FENNEC",
+        "pmcid": null,
+        "title": "FENNEC: photon-level deep learning for classifying bursts in diffusion-based single-molecule FRET",
+        "reason": "license_not_allowed"
+      },
+      {
+        "seed": "SiaRNA",
+        "pmcid": null,
+        "title": "SiaRNA: A Siamese Neural Network with Bidirectional Cross-Attention for Pairwise siRNA-mRNA Efficacy Prediction",
+        "reason": "license_not_allowed"
+      },
+      {
+        "seed": "SiaRNA",
+        "pmcid": "PMC7694907",
+        "title": "Long non-coding RNA NORAD contributes to the proliferation, invasion and EMT progression of prostate cancer via the miR-30a-5p/RAB11A/WNT/β-catenin pathway.",
+        "reason": "title_mismatch"
+      },
+      {
+        "seed": "CMsiRNAdb",
+        "pmcid": "PMC12870949",
+        "title": "CMsiRNAdb: a database of chemically modified SiRNA silencing efficiency for nucleic acid drug design.",
+        "reason": "license_not_allowed"
+      },
+      {
+        "seed": "CMsiRNAdb",
+        "pmcid": "PMC13527166",
+        "title": "From rules to foundation models: a comprehensive review of machine learning approaches for siRNA design.",
+        "reason": "title_mismatch"
+      }
+    ],
+    "pool_status": {
+      "10.1093/nargab/lqag099": {
+        "seed": "CMsiRNAdb",
+        "title": "From rules to foundation models: a comprehensive review of machine learning approaches for siRNA design.",
+        "state": "indexed"
+      },
+      "10.1093/bioinformatics/btag819": {
+        "seed": "siRBench",
+        "title": "siRBench: a reproducible benchmark and reference models for siRNA efficacy prediction.",
+        "state": "fulltext_candidate"
+      },
+      "10.1016/j.omtn.2026.103029": {
+        "seed": "ENsiRNA",
+        "title": "Fast activity prediction of chemically modified siRNAs via structure-based energy calculations and inference-augmented tabular deep learning.",
+        "state": "abstract_only"
+      },
+      "10.3389/fbinf.2026.1827877": {
+        "seed": "SiaRNA",
+        "title": "SiaRNA: a siamese neural network with bidirectional cross-attention for pairwise siRNA-mRNA efficacy prediction.",
+        "state": "fulltext_candidate"
+      },
+      "10.1093/bioinformatics/btae577": {
+        "seed": "OligoFormer_exact_doi",
+        "title": "OligoFormer: an accurate and robust prediction method for siRNA design.",
+        "state": "indexed"
+      }
+    },
+    "fulltext_unavailable": [
+      "Huesken 2005 (10.1038/nbt1118, no PMC OA)"
+    ]
+  }
+}

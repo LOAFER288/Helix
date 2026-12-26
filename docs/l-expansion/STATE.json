@@ -1,0 +1,110 @@
+{
+  "updated_utc": "2026-12-26T12:10:52+00:00",
+  "current_phase": "L7-COMPLETE",
+  "branch": "feature/literature-expansion",
+  "commit": "92c8025",
+  "worktree_porcelain": [
+    "M app.py",
+    " M docs/HANDOFF.md",
+    " M docs/TASKS.md",
+    " M \"docs/\\345\\274\\200\\345\\217\\221\\346\\227\\245\\345\\277\\227.md\"",
+    "?? docs/l-expansion/",
+    "?? evaluation/l_expansion_benchmark.py",
+    "?? literature/lexpansion/",
+    "?? scripts/l_expansion_audit.py",
+    "?? scripts/l_expansion_batch.py",
+    "?? scripts/l_expansion_l6_verify.py",
+    "?? scripts/l_expansion_manifest.py",
+    "?? scripts/l_expansion_reports.py",
+    "?? scripts/l_expansion_run.py",
+    "?? scripts/l_expansion_seeds.py",
+    "?? scripts/l_expansion_state.py",
+    "?? tests/test_l_expansion.py",
+    "?? tests/test_l_expansion_hub.py"
+  ],
+  "main_branch_modified": false,
+  "real_counts": {
+    "unique_works": 548,
+    "artifacts": 548,
+    "candidate_states": {
+      "abstract_only": 2396,
+      "fulltext_candidate": 570,
+      "indexed": 548,
+      "metadata_only": 14,
+      "quarantined": 110
+    },
+    "active_release": {
+      "gen": "34e9fbeb447b4acc9b371732f9d5dcc0",
+      "members": 548,
+      "chunks": 48762
+    },
+    "latest_replay": {
+      "gen": "34e9fbeb447b4acc9b371732f9d5dcc0",
+      "total": 48762,
+      "ok": 48762,
+      "failed": 0,
+      "checked_at": "2026-12-26T12:05:55+00:00",
+      "errors": []
+    },
+    "storage_bytes": 2088848447
+  },
+  "checkpoint": {
+    "target": 500,
+    "cycles": 12,
+    "artifacts": 548,
+    "active_members": 548,
+    "active_chunks": 48762,
+    "elapsed_seconds": 893.5,
+    "stop_reason": null,
+    "candidate_counts": {
+      "abstract_only": 1749,
+      "fulltext_candidate": 296,
+      "indexed": 548,
+      "metadata_only": 14,
+      "quarantined": 107
+    }
+  },
+  "verified_tests": {
+    "unittest": "443/443 (../output/l_expansion_final_tests.log)",
+    "historical_rag": "46/50 (python evaluation/eval.py)",
+    "l7_benchmark": "200/200 (docs/l-expansion/RAG_BENCHMARK_DATASET_SUMMARY.json)",
+    "evidence_replay": "48762/48762"
+  },
+  "failed_tasks": [
+    {
+      "reason": "verify_failed:JATS license absent, unsupported or conflicting",
+      "n": 110
+    },
+    {
+      "reason": "download_failed",
+      "n": 79
+    },
+    {
+      "reason": "parse_failed:KeyError:'identity'",
+      "n": 10
+    },
+    {
+      "reason": "parse_failed:AttributeError:'xml.etree.ElementTree.Element' object has no attribute 'decode'",
+      "n": 10
+    },
+    {
+      "reason": "store_error:ProgrammingError:SQLite objects created in a thread can only be used in that same thread. The object was created in t",
+      "n": 9
+    },
+    {
+      "reason": "store_error:ProgrammingError",
+      "n": 9
+    }
+  ],
+  "next_action": "等待批量扩充检查点完成后在最终快照重跑 L7 评测与验收报告",
+  "unresolved": [
+    "合法 CC BY/CC0 高相关全文目标 500 篇的最终达成情况待批量任务结束确认",
+    "200 题评测集为程序自动构建（human_confirmed=False），非独立人工科研金标准"
+  ],
+  "key_decisions": [
+    "独立分支 feature/literature-expansion + 私有隔离库，不合并 main、不改云端、不调付费 API",
+    "仅收录 Europe PMC 明确 CC BY/CC0 且通过 verify_artifact 的 JATS 原件",
+    "默认检索策略由同快照消融结果决定（hybrid RRF）",
+    "证据闸门对语料中不存在的唯一字母数字标识符执行硬拒答"
+  ]
+}
