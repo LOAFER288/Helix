@@ -894,11 +894,14 @@ def main() -> None:
     # 里程碑 B 页签通过 HELIX_MILESTONE_B_UI=1 显式开启，默认入口保持原有页签不变
     show_milestone_b = os.environ.get("HELIX_MILESTONE_B_UI") == "1"
     show_br_batch = os.environ.get("HELIX_BR_BATCH_UI") == "1"
+    show_lit_hub = os.environ.get("HELIX_LITERATURE_HUB") == "1"
     labels = ["智能问答", "管线速查", "试验复盘"]
     if show_milestone_b:
         labels += ["小核酸数据库", "专利提取工作台", "人工审核工作台"]
     if show_br_batch:
         labels += ["BR批量提取"]
+    if show_lit_hub:
+        labels += ["文献中心"]
     tab_qa, tab_pipeline, tab_trials, *extra = st.tabs(labels + (["系统日志"] if is_admin else []))
     with tab_qa:
         from literature.workspace import render
@@ -908,22 +911,30 @@ def main() -> None:
         render_pipeline_tab(db_path)
     with tab_trials:
         render_trials_tab(db_path)
+    offset = 0
     if show_milestone_b:
-        with extra[0]:
+        with extra[offset]:
             from nucleic.workbench import render_database_workbench
             render_database_workbench()
-        with extra[1]:
+        with extra[offset + 1]:
             from nucleic.workbench import render_extraction_workbench
             render_extraction_workbench()
-        with extra[2]:
+        with extra[offset + 2]:
             from nucleic.workbench import render_review_workbench
             render_review_workbench()
+        offset += 3
     if show_br_batch:
-        with extra[3 if show_milestone_b else 0]:
+        with extra[offset]:
             from nucleic.workbench import render_br_batch_workbench
             render_br_batch_workbench()
+        offset += 1
+    if show_lit_hub:
+        with extra[offset]:
+            from literature.lexpansion.hub_ui import render_literature_hub
+            render_literature_hub()
+        offset += 1
     if is_admin:
-        with extra[(3 if show_milestone_b else 0) + (1 if show_br_batch else 0)]:
+        with extra[offset]:
             render_logs_tab(db_path)
 
     ui_style.render_footer()
