@@ -1,0 +1,108 @@
+{
+  "audit_time_utc": "2026-12-26T09:28:04+00:00",
+  "branch": "feature/literature-expansion",
+  "unique_works_registered": 8,
+  "unique_fulltext_works": 6,
+  "fulltext_artifacts": 6,
+  "fulltext_artifact_hash_registered": 6,
+  "abstract_only_records": 484,
+  "abstract_markdown_files": 487,
+  "metadata_only_label_docs": 8,
+  "ai_bibliographic_cards": 30,
+  "artifact_formats": {
+    "xml": 6
+  },
+  "duplicate_identifier_or_title_pairs": 5,
+  "missing_doi_in_abstracts": 0,
+  "missing_pmid_in_abstracts": 0,
+  "missing_pmcid_in_abstracts": 487,
+  "parse_products": {
+    "parsed": 9
+  },
+  "parse_attempts": 9,
+  "parse_failed_attempts": 0,
+  "active_release": {
+    "gen": "8a683a9d04f34624b1c82750203ca15f",
+    "mode": "hybrid",
+    "members": 6,
+    "chunks": 324
+  },
+  "chunks_all_generations": 811,
+  "legacy_fts_chunks": 553,
+  "releases": 5,
+  "orphan_fts_tables": [
+    "fts_108d90bced3c4b72a1c4c565592d40e8",
+    "fts_378812b57578468e9e628b56d3cc2bca",
+    "fts_5c1931ab1f094e1d9f3a9de5de9181cd",
+    "fts_60a23cbd339e45868c3ae47f7161e6c7",
+    "fts_8a683a9d04f34624b1c82750203ca15f"
+  ],
+  "decisions": 36,
+  "events": 6,
+  "licenses": [
+    "CC BY 4.0",
+    "CC BY 4.0",
+    "CC BY",
+    "CC BY 3.0",
+    "CC BY",
+    "CC BY 4.0",
+    "CC BY 4.0",
+    "CC BY 4.0"
+  ],
+  "batches": 3,
+  "batch_items": 17,
+  "evidence_replay": {
+    "total": 324,
+    "ok": 324,
+    "failed": 0,
+    "errors": []
+  },
+  "retrieval_latency_ms": {
+    "queries": 20,
+    "fts": {
+      "p50": 56.4084,
+      "p95": 75.8337,
+      "mean": 61.2744,
+      "avg_hits": 4.55
+    },
+    "hybrid": {
+      "p50": 130.222,
+      "p95": 272.6263,
+      "mean": 199.7263,
+      "avg_hits": 4.55
+    }
+  },
+  "storage": {
+    "pilot_root_bytes": 10516743,
+    "pilot_artifacts_bytes": 607706,
+    "pilot_research_db_bytes": 5033984,
+    "legacy_system_logs_db_bytes": 2285568,
+    "legacy_abstract_md_bytes": 1037797,
+    "my_agent_chroma_db_bytes": 12423168,
+    "total_tracked_literature_bytes": 13840108
+  },
+  "baseline_tests": {
+    "command": "python -m unittest discover -s tests -v",
+    "passed": 431,
+    "failed": 0,
+    "log": "../output/l0_baseline_tests.log"
+  },
+  "historical_rag_eval": {
+    "command": "python evaluation/eval.py",
+    "score": "46/50",
+    "log": "../output/l0_baseline_rag.log"
+  },
+  "api_cost_cny": 0,
+  "cloud_production_modified": false,
+  "year_distribution_abstracts": {
+    "2019": 67,
+    "2020": 57,
+    "2021": 81,
+    "2022": 74,
+    "2023": 53,
+    "2024": 74,
+    "2025": 68,
+    "2026": 13
+  },
+  "unindexed_registered_artifacts": 0
+}

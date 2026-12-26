@@ -1,0 +1,20 @@
+{
+  "dataset_version": "lex-bench-v1",
+  "created_utc": "2026-12-26T11:36:39.946042+00:00",
+  "snapshot_gen": "34e9fbeb447b4acc9b371732f9d5dcc0",
+  "snapshot_members": 548,
+  "snapshot_chunks": 48762,
+  "counts_by_type": {
+    "single_paper_fact": 35,
+    "method_params": 30,
+    "cross_paper_compare": 30,
+    "dataset_provenance": 25,
+    "chemical_modification": 20,
+    "sql_literature_hybrid": 20,
+    "evidence_conflict_qualifier": 15,
+    "unanswerable": 25
+  },
+  "total": 200,
+  "construction": "programmatic_auto",
+  "human_confirmed": false
+}
