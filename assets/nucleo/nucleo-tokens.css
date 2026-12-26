@@ -1,0 +1,63 @@
+/* Nucleo Design Tokens — 预览与 UI-3 落地共用语义定义 */
+:root,
+[data-nucleo-theme="light"] {
+  --n-brand-primary: #174C47;
+  --n-brand-accent: #328B78;
+  --n-accent-text: #277565;
+  --n-bg: #F7F8F6;
+  --n-surface: #FFFFFF;
+  --n-surface-subtle: #F1F4F1;
+  --n-text-primary: #202B29;
+  --n-text-secondary: #66756F;
+  --n-border: #DFE5E1;
+  --n-border-strong: #C6D2CC;
+  --n-selected: #E5F0EB;
+  --n-on-primary: #FFFFFF;
+  --n-focus-ring: #328B78;
+  --n-shadow-sm: 0 1px 2px rgba(16, 23, 21, .05);
+  --n-shadow-md: 0 6px 20px rgba(16, 23, 21, .07);
+
+  --n-sem-success-fg: #1E6B46; --n-sem-success-bg: #E8F4EC;
+  --n-sem-warning-fg: #8A5A15; --n-sem-warning-bg: #FBF2E2;
+  --n-sem-error-fg: #A63A36;   --n-sem-error-bg: #FBECEA;
+  --n-sem-info-fg: #225E8C;    --n-sem-info-bg: #E9F2F9;
+  --n-sem-pending-fg: #7A5B1E; --n-sem-pending-bg: #FAF2DF;
+  --n-sem-unknown-fg: #5C6670; --n-sem-unknown-bg: #EEF1F3;
+  --n-sem-unverified-fg: #6B4D86; --n-sem-unverified-bg: #F2EDF8;
+  --n-sem-disabled-fg: #5A6662; --n-sem-disabled-bg: #EFF2F0;
+}
+[data-nucleo-theme="dark"] {
+  --n-brand-primary: #86CCB6;
+  --n-brand-accent: #4BA58E;
+  --n-accent-text: #86CCB6;
+  --n-bg: #101715;
+  --n-surface: #18211E;
+  --n-surface-subtle: #1E2925;
+  --n-text-primary: #E6EEEA;
+  --n-text-secondary: #9AAEA5;
+  --n-border: #2D3C35;
+  --n-border-strong: #41564C;
+  --n-selected: #223D34;
+  --n-on-primary: #101715;
+  --n-focus-ring: #86CCB6;
+  --n-shadow-sm: 0 1px 2px rgba(0, 0, 0, .28);
+  --n-shadow-md: 0 6px 20px rgba(0, 0, 0, .34);
+
+  --n-sem-success-fg: #7ED3A6; --n-sem-success-bg: #1B3228;
+  --n-sem-warning-fg: #E8BE7B; --n-sem-warning-bg: #322817;
+  --n-sem-error-fg: #F29B95;   --n-sem-error-bg: #3A2220;
+  --n-sem-info-fg: #8EC3E8;    --n-sem-info-bg: #1A2C3A;
+  --n-sem-pending-fg: #E4C989; --n-sem-pending-bg: #312A19;
+  --n-sem-unknown-fg: #B3C0C6; --n-sem-unknown-bg: #252E32;
+  --n-sem-unverified-fg: #C9B3E4; --n-sem-unverified-bg: #2C2438;
+  --n-sem-disabled-fg: #8FA09A; --n-sem-disabled-bg: #242E2B;
+}
+:root {
+  --n-font-sans: "Inter", "Segoe UI", "Microsoft YaHei", "PingFang SC", -apple-system, sans-serif;
+  --n-font-mono: "JetBrains Mono", "Cascadia Mono", "Consolas", "SFMono-Regular", monospace;
+  --n-space-1: 4px; --n-space-2: 8px; --n-space-3: 12px; --n-space-4: 16px;
+  --n-space-5: 20px; --n-space-6: 24px; --n-space-7: 32px; --n-space-8: 40px;
+  --n-radius-sm: 6px; --n-radius-md: 10px; --n-radius-lg: 14px;
+  --n-motion-fast: 120ms; --n-motion-normal: 180ms;
+  --n-sidebar-w: 232px; --n-sidebar-w-collapsed: 60px;
+}

@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" width="32" height="32" role="img" aria-label="Nucleo favicon · 聚合核心">
+<title>Nucleo favicon · 聚合核心</title>
+<g fill="none" stroke="#174C47" stroke-width="3" stroke-linecap="round">
+<path d="M7 10.5c6.5 0 8.6 6.2 11.6 8.2"/>
+<path d="M7 29.5c6.5 0 8.6-6.2 11.6-8.2"/>
+<path d="M33 20c-4.8 0-6.4 0-8.4 0"/>
+</g>
+<path d="M22.5 12.6 28.8 16.3v7.4l-6.3 3.7-6.3-3.7v-7.4Z"
+      fill="#174C47" fill-opacity=".12" stroke="#174C47" stroke-width="2.2" stroke-linejoin="round"/>
+<circle cx="22.5" cy="20" r="3" fill="#328B78"/>
+</svg>

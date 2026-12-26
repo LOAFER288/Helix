@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 268 48" width="268" height="48" role="img" aria-label="Nucleo 核酸科研智能工作台">
+<title>Nucleo 核酸科研智能工作台</title>
+<g transform="translate(4 4)"><g fill="none" stroke="#86CCB6" stroke-width="3" stroke-linecap="round">
+<path d="M7 10.5c6.5 0 8.6 6.2 11.6 8.2"/>
+<path d="M7 29.5c6.5 0 8.6-6.2 11.6-8.2"/>
+<path d="M33 20c-4.8 0-6.4 0-8.4 0"/>
+</g>
+<path d="M22.5 12.6 28.8 16.3v7.4l-6.3 3.7-6.3-3.7v-7.4Z"
+      fill="#86CCB6" fill-opacity=".12" stroke="#86CCB6" stroke-width="2.2" stroke-linejoin="round"/>
+<circle cx="22.5" cy="20" r="3" fill="#4BA58E"/></g>
+<text x="56" y="30" font-family="Inter,Segoe UI,Microsoft YaHei,sans-serif" font-size="26" font-weight="700" letter-spacing="-0.8" fill="#E6EEEA">Nucleo</text>
+<line x1="158" y1="13" x2="158" y2="35" stroke="#9AAEA5" stroke-opacity=".5" stroke-width="1"/>
+<text x="170" y="29" font-family="Segoe UI,Microsoft YaHei,PingFang SC,sans-serif" font-size="14" font-weight="500" fill="#9AAEA5">核酸科研智能工作台</text>
+</svg>

@@ -93,7 +93,7 @@ def render_database_workbench() -> None:
         """)]
     rows = [{**r, "数据性质": _origin_label(r["status"])} for r in rows]
 
-    st.markdown("**Helix 提取候选与人工审核数据（仅显示当前有效 revision）**")
+    st.markdown("**Nucleo 提取候选与人工审核数据（仅显示当前有效 revision）**")
     f1, f2, f3 = st.columns(3)
     q_seq = f1.text_input("按序列检索（子串）", key="n_db_seq")
     q_gene = f2.text_input("按靶基因检索", key="n_db_gene")
@@ -168,7 +168,7 @@ def render_database_workbench() -> None:
     k1, k2, k3, k4 = st.columns(4)
     k1.metric("官方参考记录", rc.get(SOURCE_OFFICIAL, 0))
     k2.metric("网页导入候选", rc.get(SOURCE_WEB_IMPORT, 0))
-    k3.metric("Helix 提取候选分区", rc.get("helix_candidate", 0))
+    k3.metric("Nucleo 提取候选分区", rc.get("helix_candidate", 0))
     k4.metric("正式库已审核链", ref["owner_reviewed_strands"])
     st.caption(f"官方参考记录已审核数 {ref['official_auto_approved']}（应为 0）· 正式库序列链总数（含历史）{ref['formal_strand_total']} · 当前有效版本状态 {ref['formal_strands_by_revision_status']}")
     r1, r2, r3 = st.columns(3)
@@ -247,7 +247,7 @@ def _render_web_import(store: Store) -> None:
             return
         cols = parsed["columns"]
         st.caption(f"工作表 {parsed['sheet']} · 总行数 {parsed['total_rows']} · 文件 SHA-256 {parsed['file_sha256'][:16]}…")
-        st.markdown("**字段映射**（左侧为原始列名，右侧为 Helix 目标字段；不映射的列保留在原始行中）")
+        st.markdown("**字段映射**（左侧为原始列名，右侧为 Nucleo 目标字段；不映射的列保留在原始行中）")
         mapping: dict[str, str] = {}
         mapping_cols = st.columns(3)
         for i, col in enumerate(cols[:18]):
