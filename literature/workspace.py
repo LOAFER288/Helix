@@ -54,7 +54,9 @@ def topics():
             full_cards = _fulltext_cards(root)
         except Exception as exc:  # noqa: BLE001 - UI must not crash on private store errors
             st.warning(f"真实全文卡片暂不可用：{type(exc).__name__}: {exc}")
-    source = st.selectbox("卡片来源", ["全部卡片", "真实全文卡片", "人工整理卡片"], key="topic_source")
+    options = (["真实全文卡片", "全部卡片", "人工整理卡片"] if full_cards
+               else ["全部卡片", "人工整理卡片"])
+    source = st.selectbox("卡片来源", options, key="topic_source")
     a, b, c = st.columns(3)
     group = a.selectbox("专题", ["全部", *CATEGORIES], format_func=lambda k: (
         k if k == "全部" else f"{k} · {CATEGORIES[k]}"), key="topic_group")
