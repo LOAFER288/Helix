@@ -43,6 +43,8 @@ nano .env
 
 在编辑器里填写长随机密码 `APP_PASSWORD`，不要留空或填 `change-me`。管理员密码 `ADMIN_PASSWORD` 使用另一个独立的随机密码；留空则关闭日志入口。保持 `ALLOW_LOCAL_DEMO=0`，服务启动时也会强制关闭本地免密模式。不要把密码写进 Git、命令行或服务文件。模型密钥按需填入，暂时不用的密钥请清空示例值。
 
+自助注册账号默认开启（`HELIX_REGISTRATION=1`），用户可在登录页切换到「注册新账号」，注册后用用户名和密码登录；原有 `APP_PASSWORD` / `ADMIN_PASSWORD` 仍可用。账号库默认 `data/accounts.sqlite3`（自动设为仅所有者 0600，可用 `HELIX_ACCOUNTS_DB` 指定独立路径），密码只保存 scrypt 加盐哈希，连续 5 次登录失败锁定 10 分钟，管理员可在「系统日志 → 注册账号管理」停用或启用账号。若需关闭自助注册，设置 `HELIX_REGISTRATION=0`。
+
 改完后检查配置：
 
 ```bash

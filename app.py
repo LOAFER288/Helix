@@ -37,6 +37,7 @@ if str(REPO_ROOT) not in sys.path:
 
 import database  # noqa: E402
 import ui_style  # noqa: E402
+from rag.accounts import AccountError, AccountStore  # noqa: E402
 from rag.env import get_env  # noqa: E402
 
 ALL = "全部"
@@ -265,7 +266,7 @@ def _logout() -> None:
 
 
 def _require_password() -> bool:
-    """登录后仅保存当前会话的角色，未配置有效密码时默认关闭访问。"""
+    """支持自助注册账号登录与原有访问密码登录；未配置有效密码时默认关闭访问。"""
     expected = get_env("APP_PASSWORD")
     admin = get_env("ADMIN_PASSWORD")
     missing = expected in ("", "change-me")
@@ -277,6 +278,7 @@ def _require_password() -> bool:
     if not missing and not invalid_admin and (role == "user" or (role == "admin" and admin)):
         return True
 
+    registration_enabled = os.environ.get("HELIX_REGISTRATION", "1") != "0"
     with st.container(key="login_panel", gap=None):
         left, right = st.columns([1.15, 1], gap=None, vertical_alignment="center")
         with left:
@@ -292,21 +294,72 @@ def _require_password() -> bool:
                 else:
                     st.error("管理员密码必须单独设置。请修改或清空 ADMIN_PASSWORD 后重启服务。")
                 return False
-            st.caption("输入访问密码，进入你的研究工作台。")
-            with st.form("login_form", clear_on_submit=True, border=False):
-                password = st.text_input("访问密码", type="password", key="login_password",
-                                         placeholder="请输入访问密码", icon=":material/lock:")
-                submitted = st.form_submit_button("进入系统", type="primary", width="stretch",
-                                                  icon=":material/arrow_forward:", icon_position="right")
-            if submitted:
-                is_user = hmac.compare_digest(password.encode(), expected.encode())
-                is_admin = bool(admin) and hmac.compare_digest(password.encode(), admin.encode())
-                if is_user or is_admin:
-                    st.session_state["access_role"] = "admin" if is_admin else "user"
-                    st.rerun()
-                else:
-                    st.error("密码不正确，请重试。")
-            st.caption("如需访问权限，请联系项目管理员。")
+            notice = st.session_state.pop("auth_notice", None)
+            if notice:
+                st.success(notice)
+            modes = ["访问密码", "账号登录"] + (["注册新账号"] if registration_enabled else [])
+            pending = st.session_state.pop("auth_pending_mode", None)
+            if pending in modes or st.session_state.get("auth_mode") not in modes:
+                st.session_state["auth_mode"] = pending if pending in modes else modes[0]
+            mode = st.segmented_control("登录方式", modes, key="auth_mode", width="stretch")
+            store = AccountStore() if mode != "访问密码" else None
+            if mode == "访问密码":
+                st.caption("输入访问密码，进入你的研究工作台。")
+                with st.form("login_form", clear_on_submit=True, border=False):
+                    password = st.text_input("访问密码", type="password", key="login_password",
+                                             placeholder="请输入访问密码", icon=":material/lock:")
+                    submitted = st.form_submit_button("进入系统", type="primary", width="stretch",
+                                                      icon=":material/arrow_forward:", icon_position="right")
+                if submitted:
+                    is_user = hmac.compare_digest(password.encode(), expected.encode())
+                    is_admin = bool(admin) and hmac.compare_digest(password.encode(), admin.encode())
+                    if is_user or is_admin:
+                        st.session_state["access_role"] = "admin" if is_admin else "user"
+                        st.rerun()
+                    else:
+                        st.error("密码不正确，请重试。")
+            elif mode == "账号登录":
+                st.caption("使用注册时填写的用户名和密码登录。")
+                with st.form("account_login_form", clear_on_submit=True, border=False):
+                    username = st.text_input("用户名", key="login_username",
+                                             placeholder="请输入用户名", icon=":material/person:")
+                    password = st.text_input("密码", type="password", key="login_account_password",
+                                             placeholder="请输入密码", icon=":material/lock:")
+                    submitted = st.form_submit_button("登录", type="primary", width="stretch",
+                                                      icon=":material/arrow_forward:", icon_position="right")
+                if submitted:
+                    try:
+                        account = store.authenticate(username, password)
+                    except AccountError as exc:
+                        st.error(str(exc))
+                    else:
+                        st.session_state["access_role"] = "user"
+                        st.session_state["access_username"] = account["username"]
+                        st.rerun()
+            else:
+                st.caption("注册后即可使用自己的用户名和密码登录；密码以加盐哈希保存，不记录明文。")
+                with st.form("register_form", clear_on_submit=True, border=False):
+                    username = st.text_input("用户名", key="reg_username",
+                                             placeholder="3–32 位字母、数字、下划线、点或连字符",
+                                             icon=":material/person:")
+                    password = st.text_input("密码", type="password", key="reg_password",
+                                             placeholder="至少 8 个字符", icon=":material/lock:")
+                    confirm = st.text_input("确认密码", type="password", key="reg_confirm",
+                                            placeholder="再次输入密码", icon=":material/lock:")
+                    submitted = st.form_submit_button("创建账号", type="primary", width="stretch",
+                                                      icon=":material/person_add:", icon_position="right")
+                if submitted:
+                    try:
+                        if password != confirm:
+                            raise AccountError("两次输入的密码不一致。")
+                        account = store.register(username, password)
+                    except AccountError as exc:
+                        st.error(str(exc))
+                    else:
+                        st.session_state["auth_notice"] = f"账号 {account['username']} 已创建，请使用用户名和密码登录。"
+                        st.session_state["auth_pending_mode"] = "账号登录"
+                        st.rerun()
+            st.caption("可自助注册账号，或使用项目访问密码；账号权限由管理员维护。")
     return False
 
 
@@ -870,6 +923,37 @@ def render_logs_tab(db_path: Optional[str]) -> None:
             key="logs_ingest_table",
         )
 
+    st.markdown("**注册账号管理**")
+    store = AccountStore()
+    accounts = store.list_accounts()
+    if not accounts:
+        st.info("暂无自助注册账号。")
+    else:
+        st.caption(f"共 {len(accounts)} 个账号；密码只保存加盐哈希，无法查看明文。")
+        st.dataframe(
+            [
+                {
+                    "编号": row["id"],
+                    "用户名": row["username"],
+                    "注册时间(UTC)": row["created_at"],
+                    "最近登录(UTC)": row["last_login_at"] or "",
+                    "状态": "启用" if row["enabled"] else "已停用",
+                    "连续失败": row["failed_attempts"],
+                    "锁定至(UTC)": row["locked_until"] or "",
+                }
+                for row in accounts
+            ],
+            width="stretch", hide_index=True, key="logs_accounts_table",
+        )
+        cols = st.columns(min(4, len(accounts)))
+        for idx, row in enumerate(accounts):
+            with cols[idx % len(cols)]:
+                label = "停用" if row["enabled"] else "启用"
+                st.button(
+                    f"{label} {row['username']}", key=f"account_toggle_{row['id']}",
+                    on_click=store.set_enabled, args=(row["username"], not bool(row["enabled"])),
+                )
+
 
 def main() -> None:
     st.set_page_config(
@@ -891,8 +975,12 @@ def main() -> None:
         if role == "demo":
             st.caption("本机免密码演示")
         else:
+            username = st.session_state.get("access_username")
+            if username:
+                st.html(f'<span class="status-chip plain" title="当前登录账号">{username}</span>')
             st.button("退出登录", key="logout", type="tertiary", icon=":material/logout:",
-                      on_click=_logout, help="管理员" if role == "admin" else "普通用户")
+                      on_click=_logout,
+                      help=f"当前账号：{username}" if username else ("管理员" if role == "admin" else "普通用户"))
     if not _check_database():
         return
 
