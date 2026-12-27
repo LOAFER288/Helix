@@ -85,8 +85,45 @@ def _identifiers(store, work_ids):
     return out
 
 
-def augment_hits(hits: list[dict], query: str, *, limit: int = 4) -> tuple[list[dict], dict]:
-    """Add verified full-text hits to the existing retrieval results."""
+def _positive_int_env(name: str, default: int, ceiling: int = 24) -> int:
+    try:
+        value = int(os.environ.get(name, str(default)))
+    except (TypeError, ValueError):
+        return default
+    return max(1, min(value, ceiling))
+
+
+def fulltext_limit_for_context(extra_context: str) -> tuple[int, bool]:
+    """Decide how much verified full text to inject for the main QA route.
+
+    Pure literature/mechanism questions are answered primarily from the 548
+    verified full-text papers; structured SQL answers keep the original core
+    evidence first and add a smaller full-text supplement.
+    """
+    sql_ok = bool(extra_context and extra_context.strip()
+                  and not extra_context.strip().startswith("（结构化查询未成功"))
+    if sql_ok:
+        return _positive_int_env("HELIX_QA_FULLTEXT_SQL_LIMIT", 4), True
+    return _positive_int_env("HELIX_QA_FULLTEXT_LIMIT", 8), False
+
+
+def augment_hits(
+    hits: list[dict],
+    query: str,
+    *,
+    limit: int | None = None,
+    core_first: bool = False,
+    core_keep: int | None = None,
+) -> tuple[list[dict], dict]:
+    """Merge verified full-text hits from the L-Expansion corpus with core results.
+
+    By default the 548 verified OA papers are the primary source: up to
+    ``HELIX_QA_FULLTEXT_LIMIT`` (default 8) traceable passages lead the reference
+    list, followed by ``HELIX_QA_CORE_KEEP`` (default 4) hits from the original
+    abstract/label store. Structured SQL routes can set ``core_first=True``.
+    """
+    max_fulltext = limit if limit is not None else _positive_int_env("HELIX_QA_FULLTEXT_LIMIT", 8)
+    keep_core = core_keep if core_keep is not None else _positive_int_env("HELIX_QA_CORE_KEEP", 4)
     info = {"enabled": False, "added": 0, "reason": "not_configured"}
     try:
         client = _client()
@@ -99,7 +136,7 @@ def augment_hits(hits: list[dict], query: str, *, limit: int = 4) -> tuple[list[
     try:
         from literature.lexpansion.retrieval import rerank
 
-        out = retriever.run(q, k=max(limit * 4, 16), expand=True)
+        out = retriever.run(q, k=max(max_fulltext * 4, 24), expand=True)
         weights = retriever.weights()
         ranked = rerank(q, out["hits"], weights=weights)
         # Definition questions are best answered from article abstracts; otherwise
@@ -108,6 +145,7 @@ def augment_hits(hits: list[dict], query: str, *, limit: int = 4) -> tuple[list[
             ranked = sorted(ranked, key=lambda h: 0 if h.get("layer") == "L1" else 1)
         ranked = sorted(ranked, key=lambda h: 1 if h.get("grid") else 0)
         words = {w.lower() for w in re.findall(r"[a-zA-Z0-9α-ωΑ-Ω]+", q.lower()) if len(w) > 2}
+        per_work_cap = max(2, (max_fulltext + 1) // 2)
         chosen = []
         per_work: dict[str, int] = {}
         for h in ranked:
@@ -116,16 +154,24 @@ def augment_hits(hits: list[dict], query: str, *, limit: int = 4) -> tuple[list[
                                  for w in words):
                 continue
             wid = h.get("work_id") or ""
-            if per_work.get(wid, 0) >= 2:
+            if per_work.get(wid, 0) >= per_work_cap:
                 continue
             chosen.append(h)
             per_work[wid] = per_work.get(wid, 0) + 1
-            if len(chosen) >= limit:
+            if len(chosen) >= max_fulltext:
                 break
     except Exception as exc:  # noqa: BLE001
         return hits, {"enabled": True, "added": 0, "reason": f"{type(exc).__name__}: {exc}"}
 
     ids = _identifiers(store, {h["work_id"] for h in chosen})
+    shas: dict[str, str] = {}
+    aids = {h["artifact_id"] for h in chosen if h.get("artifact_id")}
+    if aids:
+        marks = ",".join("?" for _ in aids)
+        for aid, sha in store.db.execute(
+                f"SELECT artifact_id, sha256 FROM artifacts WHERE artifact_id IN ({marks})",
+                list(aids)):
+            shas[aid] = sha
     new_hits = []
     for h in chosen:
         ident = ids.get(h["work_id"], {})
@@ -145,13 +191,17 @@ def augment_hits(hits: list[dict], query: str, *, limit: int = 4) -> tuple[list[
             "pmid": pmid,
             "doi": doi,
             "pmcid": pmcid,
-            "sha256": h.get("sha256") or "",
+            "sha256": h.get("sha") or h.get("sha256") or shas.get(h.get("artifact_id"), ""),
             "layer": h.get("layer") or "",
             "retrievers": ["lexpansion_hybrid"],
         })
     seen = {x.get("chunk_id") for x in hits}
-    merged = list(hits[:3]) + [h for h in new_hits if h["chunk_id"] not in seen] + list(hits[3:])
-    return merged[:max(len(hits), 7)], {
-        "enabled": True, "added": len(new_hits), "reason": "",
+    core = list(hits[:keep_core])
+    added = [h for h in new_hits if h["chunk_id"] not in seen]
+    merged = (core + added) if core_first else (added + core)
+    return merged, {
+        "enabled": True, "added": len(added), "reason": "",
+        "limit": max_fulltext, "core_kept": len(core),
+        "mode": "core_primary" if core_first else "fulltext_primary",
         "query": q, "release": (store.active() or {}).get("gen", ""),
     }

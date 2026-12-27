@@ -169,6 +169,8 @@ def section_title(title: str, subtitle: str = "") -> None:
 def overview(counts: dict) -> None:
     items = [("literature", "文献摘要", "篇"), ("labels", "药品说明书", "份"),
              ("pipeline", "药物管线", "条"), ("trials", "临床试验", "项")]
+    if counts.get("fulltext"):
+        items.append(("fulltext", "开放获取全文", "篇"))
     cells = "".join(
         f'<div><span>{label}</span><b>{int(counts[key]):,}</b><small>{unit}</small></div>'
         for key, label, unit in items

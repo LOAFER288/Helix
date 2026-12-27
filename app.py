@@ -653,6 +653,18 @@ def render_qa_tab() -> None:
             "(SELECT count(*) FROM pipeline) AS pipeline, (SELECT count(*) FROM trials) AS trials",
             db_path=_db_path(),
         )[0]
+        if (os.environ.get("HELIX_LITERATURE_HUB") == "1"
+                and os.environ.get("HELIX_LITERATURE_ROOT")):
+            try:
+                from literature.lexpansion.store import LStore
+
+                _store = LStore(os.environ["HELIX_LITERATURE_ROOT"], access_check=None)
+                try:
+                    totals["fulltext"] = _store.db.execute("SELECT count(*) FROM works").fetchone()[0]
+                finally:
+                    _store.close()
+            except Exception:  # 文献库不可用时仅隐藏该项，不影响主问答
+                pass
         ui_style.overview(totals)
         return
 

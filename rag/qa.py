@@ -74,6 +74,7 @@ def _source_entry(index: int, hit: dict) -> dict:
         "pmid": hit.get("pmid") or "",
         "doi": hit.get("doi") or "",
         "excerpt": (hit.get("text") or "")[:1200],
+        "sha256": hit.get("sha256") or "",
         "cited": False,
     }
 
@@ -183,9 +184,10 @@ def answer_question(
     )
 
     if os.environ.get("HELIX_QA_FULLTEXT") != "0":
-        from rag.expansion_qa import augment_hits
+        from rag.expansion_qa import augment_hits, fulltext_limit_for_context
 
-        hits, extra = augment_hits(hits, clean_query, limit=4)
+        limit, core_first = fulltext_limit_for_context(extra_context)
+        hits, extra = augment_hits(hits, clean_query, limit=limit, core_first=core_first)
         retrieval["fulltext"] = extra
 
     sources: list[dict] = []
