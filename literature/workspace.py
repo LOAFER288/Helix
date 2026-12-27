@@ -11,19 +11,69 @@ from literature.registry import OWNER
 from literature.research import open_library
 
 
+@st.cache_data(show_spinner=False)
+def _fulltext_cards(root: str):
+    """Load verified full-text topic cards from the active L-Expansion release."""
+    from literature.lexpansion.store import LStore
+    from literature.lexpansion.topic_cards import load_fulltext_cards
+
+    store = LStore(root)
+    try:
+        return load_fulltext_cards(store)
+    finally:
+        store.close()
+
+
+def _show_fulltext_card(card):
+    with st.expander(f"{card['category']} · {card['title']}"):
+        if card["link"]:
+            st.markdown(f"**[{card['title']}]({card['link']})**")
+        else:
+            st.markdown(f"**{card['title']}**")
+        meta = " · ".join(x for x in (card["authors"], card["year"], card["journal"]) if x)
+        if meta:
+            st.caption(meta)
+        ids = " · ".join(f"{k.upper()} {card[k]}" for k in ("doi", "pmid", "pmcid") if card[k])
+        if ids:
+            st.caption(ids)
+        st.caption("研究方向　" + ("、".join(card["direction_labels"]) or "未标注"))
+        st.caption(card["evidence"])
+        if card["excerpt"]:
+            st.caption(f"原文摘录（{card['section'] or card['layer']}）")
+            st.text(card["excerpt"])
+        st.caption("发布代　" + card["release"])
+
+
 def topics():
     st.subheader("AI 方法专题")
-    st.caption("人工整理的书目卡片 · 仅链接来源，未把这些论文作为本地全文。迁移方向为研究建议。")
+    st.caption("真实全文卡片来自已核验开放获取原件（L-Expansion 活动发布）；人工整理卡片为 L0 书目，仅链接来源。")
+    root = os.environ.get("HELIX_LITERATURE_ROOT", "")
+    full_cards = []
+    if root:
+        try:
+            full_cards = _fulltext_cards(root)
+        except Exception as exc:  # noqa: BLE001 - UI must not crash on private store errors
+            st.warning(f"真实全文卡片暂不可用：{type(exc).__name__}: {exc}")
+    source = st.selectbox("卡片来源", ["全部卡片", "真实全文卡片", "人工整理卡片"], key="topic_source")
     a, b, c = st.columns(3)
     group = a.selectbox("专题", ["全部", *CATEGORIES], format_func=lambda k: (
         k if k == "全部" else f"{k} · {CATEGORIES[k]}"), key="topic_group")
     field = b.selectbox("检索字段", ["全部", *FIELDS], format_func=lambda k: FIELDS.get(k, k))
     level = c.selectbox("证据等级", ["全部", *LEVELS], format_func=lambda k: (
         k if k == "全部" else f"{k} · {LEVELS[k]}"))
-    query = st.text_input("专题关键词", placeholder="例如 RNA-FM、ArchiveII 或主动学习", key="topic_query")
-    results = find_cards(query, None if group == "全部" else group, field, None if level == "全部" else level)
-    st.caption(f"匹配 {len(results)} 张卡片")
-    for record in results:
+    query = st.text_input("专题关键词", placeholder="例如 RNA-FM、ArchiveII、GalNAc 或主动学习", key="topic_query")
+    cat = None if group == "全部" else group
+    curated = find_cards(query, cat, field, None if level == "全部" else level) if source != "真实全文卡片" else []
+    if source != "人工整理卡片" and full_cards:
+        from literature.lexpansion.topic_cards import filter_fulltext_cards
+        expanded = filter_fulltext_cards(full_cards, query, group)
+    else:
+        expanded = []
+    st.caption(f"匹配 {len(curated) + len(expanded)} 张卡片"
+               f"（人工整理 {len(curated)} · 真实全文 {len(expanded)}）")
+    if source != "人工整理卡片":
+        st.caption("分类规则：D6→D 数据与可靠性；D7→B 基础模型（语言/基础模型）或 C 跨领域方法；其余→A 小核酸应用。")
+    for record in curated:
         with st.expander(f"{record['category']} · {record['model']}　{record['task']}"):
             st.markdown(f"**[{record['title']}]({record['paper']})**")
             st.caption(f"{record['version']} · L0 书目 · 卡片修订 {record['revision']}")
@@ -36,6 +86,13 @@ def topics():
             else:
                 st.caption(record["code_license"])
             st.caption("论文许可　" + record["license"])
+    if expanded:
+        page_size = 25
+        total_pages = max(1, (len(expanded) + page_size - 1) // page_size)
+        page = st.number_input("全文卡片分页", min_value=1, max_value=total_pages, value=1,
+                               key="topic_fulltext_page")
+        for card in expanded[(page - 1) * page_size:page * page_size]:
+            _show_fulltext_card(card)
 
 
 def local_digest():

@@ -1,0 +1,148 @@
+"""Optional augmentation of main QA retrieval with verified L-Expansion full text.
+
+Activated only when ``HELIX_LITERATURE_HUB=1`` and ``HELIX_LITERATURE_ROOT``
+points to a verified private store. Original SQL/FTS/vector routes and their
+citation rules remain unchanged; this module only adds traceable full-text
+passages as extra numbered references.
+"""
+from __future__ import annotations
+
+import os
+import re
+import threading
+
+_CLIENT_CACHE: dict[str, tuple] = {}
+_LOCK = threading.Lock()
+
+# Transparent Chinese-to-English query terms for the English-language PMC corpus.
+# This is query translation only: no literature, abstract or claim is generated.
+GLOSSARY = (
+    ("小核酸", "siRNA"), ("小干扰", "siRNA"), ("核酸药物", "oligonucleotide therapeutic"),
+    ("作用机制", "mechanism"), ("机理", "mechanism"), ("机制", "mechanism"),
+    ("递送", "delivery"), ("载体", "carrier"), ("脂质纳米颗粒", "lipid nanoparticle"),
+    ("脱靶", "off-target"), ("安全性", "safety"), ("毒性", "toxicity"),
+    ("化学修饰", "chemical modification"), ("修饰", "modification"),
+    ("序列设计", "sequence design"), ("设计", "design"), ("预测", "prediction"),
+    ("效率", "efficacy"), ("活性", "activity"), ("稳定性", "stability"),
+    ("获批", "approved"), ("临床", "clinical"), ("适应症", "indication"),
+    ("靶点", "target"), ("靶基因", "target gene"), ("临床试验", "clinical trial"),
+    ("人工智能", "deep learning"), ("机器学习", "machine learning"),
+    ("深度学习", "deep learning"), ("语言模型", "language model"),
+    ("基础模型", "foundation model"), ("神经网络", "neural network"),
+    ("数据集", "dataset"), ("基准", "benchmark"), ("综述", "review"),
+    ("进展", "advances"), ("应用", "application"), ("研究", "research"),
+    ("筛选", "screening"), ("比较", "comparison"), (" GalNAc ", "GalNAc"),
+    ("AI", "artificial intelligence deep learning"),
+    ("什么是", "definition"), ("定义", "definition"), ("概述", "overview"),
+)
+
+
+def translate_query(query: str) -> str:
+    """Return the original query plus explicit English terms for PMC retrieval."""
+    text = (query or "").strip()
+    extra = [en for zh, en in GLOSSARY if zh.strip() in text]
+    return " ".join(dict.fromkeys([text, *extra]))
+
+
+def _client():
+    root = os.environ.get("HELIX_LITERATURE_ROOT", "")
+    if os.environ.get("HELIX_LITERATURE_HUB") != "1" or not root:
+        return None
+    if os.environ.get("HELIX_QA_FULLTEXT") == "0":
+        return None
+    key = os.path.abspath(root)
+    with _LOCK:
+        entry = _CLIENT_CACHE.get(key)
+        if entry is None:
+            from literature.lexpansion.retrieval import Retriever
+            from literature.lexpansion.store import LStore
+
+            store = LStore(key)
+            entry = (store, Retriever(store))
+            _CLIENT_CACHE[key] = entry
+        return entry
+
+
+def _identifiers(store, work_ids):
+    if not work_ids:
+        return {}
+    marks = ",".join("?" for _ in work_ids)
+    out = {wid: {} for wid in work_ids}
+    for row in store.db.execute(
+            f"SELECT v.work_id, i.namespace, i.identifier FROM identifiers i "
+            f"JOIN versions v ON v.version_id=i.version_id WHERE v.work_id IN ({marks})",
+            list(work_ids)):
+        out.setdefault(row["work_id"], {})[row["namespace"]] = row["identifier"]
+    return out
+
+
+def augment_hits(hits: list[dict], query: str, *, limit: int = 4) -> tuple[list[dict], dict]:
+    """Add verified full-text hits to the existing retrieval results."""
+    info = {"enabled": False, "added": 0, "reason": "not_configured"}
+    try:
+        client = _client()
+    except Exception as exc:  # noqa: BLE001 - optional augmentation must not break QA
+        return hits, {"enabled": False, "added": 0, "reason": f"{type(exc).__name__}: {exc}"}
+    if client is None:
+        return hits, info
+    store, retriever = client
+    q = translate_query(query)
+    try:
+        from literature.lexpansion.retrieval import rerank
+
+        out = retriever.run(q, k=max(limit * 4, 16), expand=True)
+        weights = retriever.weights()
+        ranked = rerank(q, out["hits"], weights=weights)
+        # Definition questions are best answered from article abstracts; otherwise
+        # prefer prose paragraphs over table cells. Stable sort keeps relevance order.
+        if "definition" in q.lower():
+            ranked = sorted(ranked, key=lambda h: 0 if h.get("layer") == "L1" else 1)
+        ranked = sorted(ranked, key=lambda h: 1 if h.get("grid") else 0)
+        words = {w.lower() for w in re.findall(r"[a-zA-Z0-9α-ωΑ-Ω]+", q.lower()) if len(w) > 2}
+        chosen = []
+        per_work: dict[str, int] = {}
+        for h in ranked:
+            text_l = (h.get("text") or "").lower()
+            if words and not any(re.search(r"(?<![a-z0-9])" + re.escape(w) + r"(?![a-z0-9])", text_l)
+                                 for w in words):
+                continue
+            wid = h.get("work_id") or ""
+            if per_work.get(wid, 0) >= 2:
+                continue
+            chosen.append(h)
+            per_work[wid] = per_work.get(wid, 0) + 1
+            if len(chosen) >= limit:
+                break
+    except Exception as exc:  # noqa: BLE001
+        return hits, {"enabled": True, "added": 0, "reason": f"{type(exc).__name__}: {exc}"}
+
+    ids = _identifiers(store, {h["work_id"] for h in chosen})
+    new_hits = []
+    for h in chosen:
+        ident = ids.get(h["work_id"], {})
+        doi, pmid, pmcid = ident.get("doi", ""), ident.get("pmid", ""), ident.get("pmcid", "")
+        link = (f"https://doi.org/{doi}" if doi else
+                f"https://europepmc.org/article/PMC/{pmcid}" if pmcid else
+                f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/" if pmid else "")
+        new_hits.append({
+            "chunk_id": h["chunk_id"],
+            "doc_id": h["artifact_id"],
+            "title": h.get("title") or "",
+            "year": h.get("year"),
+            "section": " › ".join(h.get("section") or []),
+            "text": h.get("text") or "",
+            "source_type": "开放获取全文",
+            "url": link,
+            "pmid": pmid,
+            "doi": doi,
+            "pmcid": pmcid,
+            "sha256": h.get("sha256") or "",
+            "layer": h.get("layer") or "",
+            "retrievers": ["lexpansion_hybrid"],
+        })
+    seen = {x.get("chunk_id") for x in hits}
+    merged = list(hits[:3]) + [h for h in new_hits if h["chunk_id"] not in seen] + list(hits[3:])
+    return merged[:max(len(hits), 7)], {
+        "enabled": True, "added": len(new_hits), "reason": "",
+        "query": q, "release": (store.active() or {}).get("gen", ""),
+    }

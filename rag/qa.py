@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
 import time
@@ -180,6 +181,12 @@ def answer_question(
         collection_name=collection_name,
         min_similarity=min_similarity,
     )
+
+    if os.environ.get("HELIX_QA_FULLTEXT") != "0":
+        from rag.expansion_qa import augment_hits
+
+        hits, extra = augment_hits(hits, clean_query, limit=4)
+        retrieval["fulltext"] = extra
 
     sources: list[dict] = []
     citations: list[int] = []
