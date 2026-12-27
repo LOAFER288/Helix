@@ -31,3 +31,4 @@ crawler/raw/
 .idea/
 .DS_Store
 Thumbs.db
+*.miora
