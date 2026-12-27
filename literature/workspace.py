@@ -98,6 +98,10 @@ def topics():
 
 
 def local_digest():
+    # Owner-only local mode is the milestone A default. A deployed instance may opt in
+    # to a password-gated remote reader without weakening the local ACL check.
+    if os.environ.get("HELIX_READER_REMOTE") == "1":
+        return os.environ.get("HELIX_READER_DIGEST", "")
     if st.get_option("server.address") == "127.0.0.1" and st.context.ip_address in ("127.0.0.1", "::1"):
         return os.environ.get("HELIX_READER_DIGEST", "")
     return ""

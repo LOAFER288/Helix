@@ -86,3 +86,17 @@ class ReaderTests(SqlFixture):
             at.run()
             self.assertFalse(at.exception)
             self.assertFalse(any("Matched conditions" in t.value for t in at.text))
+
+    def test_remote_reader_gate_requires_explicit_opt_in(self):
+        from literature.workspace import local_digest
+        from types import SimpleNamespace
+        remote_ctx = SimpleNamespace(ip_address="203.0.113.1")
+        with patch.dict(os.environ, {"HELIX_READER_DIGEST": "test-digest"}, clear=False):
+            with patch.dict(os.environ, {"HELIX_READER_REMOTE": ""}, clear=False), \
+                    patch("literature.workspace.st.get_option", return_value="0.0.0.0"), \
+                    patch("literature.workspace.st.context", remote_ctx):
+                self.assertEqual(local_digest(), "")
+            with patch.dict(os.environ, {"HELIX_READER_REMOTE": "1"}, clear=False), \
+                    patch("literature.workspace.st.get_option", return_value="0.0.0.0"), \
+                    patch("literature.workspace.st.context", remote_ctx):
+                self.assertEqual(local_digest(), "test-digest")
