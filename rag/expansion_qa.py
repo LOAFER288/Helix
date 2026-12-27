@@ -73,6 +73,15 @@ def _identifiers(store, work_ids):
             f"JOIN versions v ON v.version_id=i.version_id WHERE v.work_id IN ({marks})",
             list(work_ids)):
         out.setdefault(row["work_id"], {})[row["namespace"]] = row["identifier"]
+    for wid, ident in out.items():
+        for key in ("doi", "pmid", "pmcid"):
+            if ident.get(key):
+                row = store.db.execute(
+                    f"SELECT year FROM candidates WHERE {key}=? AND year IS NOT NULL AND year!='' LIMIT 1",
+                    (ident[key],)).fetchone()
+                if row:
+                    ident["year"] = row["year"]
+                    break
     return out
 
 
@@ -128,7 +137,7 @@ def augment_hits(hits: list[dict], query: str, *, limit: int = 4) -> tuple[list[
             "chunk_id": h["chunk_id"],
             "doc_id": h["artifact_id"],
             "title": h.get("title") or "",
-            "year": h.get("year"),
+            "year": h.get("year") or ident.get("year"),
             "section": " › ".join(h.get("section") or []),
             "text": h.get("text") or "",
             "source_type": "开放获取全文",

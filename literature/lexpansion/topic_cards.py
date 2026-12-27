@@ -90,7 +90,7 @@ def load_fulltext_cards(store):
     for m in members:
         aid = m["artifact_id"]
         directions = m.get("directions") or []
-        title = html.unescape(m.get("title") or "")
+        title = re.sub(r"<[^>]+>", "", html.unescape(m.get("title") or ""))
         src = {}
         identity_ids = {}
         for ns, ident in work_ident.get(m["work_id"], []):
